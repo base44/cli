@@ -180,7 +180,7 @@ interface ConnectorsListResponse {
     integration_type: string;
     status: string;
     scopes: string[];
-    user_email?: string;
+    user_email?: string | null;
   }>;
 }
 

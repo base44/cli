@@ -34,6 +34,7 @@
 
 ### Fixed
 
+- `base44 connectors pull` and `base44 connectors push --force` no longer fail with "Invalid input: expected string, received null → at integrations[0].user_email" when an app has a connector with no stored account email (for example an older Wix connector). Other optional fields in server responses (app name, `is_managed_source_code`, the move-to-workspace result, OAuth `scope` and `error_description`) also accept `null` now.
 - `base44 exec` runs on an app that was never published instead of failing with "Error fetching site URL: App not found". The published-URL lookup answers only for live apps, so an unpublished app's script now runs against its preview URL, where its data and backend functions already serve the app's editors.
 - `base44 site open` on an app that was never published says so ("This app has not been published yet, so it has no site URL") and points at publishing, instead of the URL lookup's "App not found", which reads as a wrong app id.
 - Agent files accept server route tools (`{ "tool_name", "route_path", "method", "description" }`), the tool type that lets an in-app agent call one of a full-stack app's own server routes. `base44 agents pull` wrote them, but every later command that reads the project — `agents push`, `deploy`, and most others — refused the file at `tool_configs[N]`. `method` defaults to `post` and `description` to `agent server route`, as on the server.

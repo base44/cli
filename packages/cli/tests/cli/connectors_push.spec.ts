@@ -251,4 +251,38 @@ describe("connectors push command", () => {
       t.expectResult(result).toContain("Failed: stripe");
     });
   });
+
+  it("prunes with --force when remote connectors have null account metadata", async () => {
+    await t.givenLoggedInWithProject(fixture("with-connectors"));
+    t.api.mockConnectorSet({
+      redirect_url: null,
+      connection_id: null,
+      already_authorized: true,
+    });
+    t.api.mockConnectorsList({
+      integrations: [
+        {
+          integration_type: "wix",
+          status: "active",
+          scopes: [],
+          user_email: null,
+        },
+      ],
+    });
+    t.api.mockStripeStatus({ stripe_mode: null });
+    let removed = false;
+    t.api.mockRoute(
+      "DELETE",
+      `/api/apps/${t.api.appId}/external-auth/integrations/wix/remove`,
+      (_req, res) => {
+        removed = true;
+        res.json({ status: "removed", integration_type: "wix" });
+      },
+    );
+
+    const result = await t.run("connectors", "push", "--force", "--yes");
+
+    t.expectResult(result).toSucceed();
+    expect(removed).toBe(true);
+  });
 });
