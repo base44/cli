@@ -289,6 +289,20 @@ describe("readProjectConfig", () => {
     ).rejects.toThrow(/Invalid skill file/);
   });
 
+  it("reads the project's file buckets", async () => {
+    const { fileBuckets } = await readProjectConfig(
+      resolve(FIXTURES_DIR, "with-file-buckets"),
+    );
+    expect(fileBuckets.map((b) => b.name)).toEqual(["Contracts"]);
+    expect(fileBuckets[0].raw).toContain("// Sent to the platform");
+  });
+
+  it("throws on a file bucket with a key the platform refuses", async () => {
+    await expect(
+      readProjectConfig(resolve(FIXTURES_DIR, "invalid-file-bucket")),
+    ).rejects.toThrow(/Invalid file bucket/);
+  });
+
   it("throws on duplicate agent names", async () => {
     await expect(
       readProjectConfig(resolve(FIXTURES_DIR, "duplicate-agent-names")),
