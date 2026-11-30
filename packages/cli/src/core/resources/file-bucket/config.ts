@@ -3,8 +3,13 @@ import { globby } from "globby";
 import JSON5 from "json5";
 import { CONFIG_FILE_EXTENSION } from "@/core/consts.js";
 import { ConfigInvalidError, SchemaValidationError } from "@/core/errors.js";
-import { pathExists, readTextFile } from "@/core/utils/fs.js";
-import type { FileBucket } from "./schema.js";
+import {
+  deleteFile,
+  pathExists,
+  readTextFile,
+  writeFile,
+} from "@/core/utils/fs.js";
+import type { FileBucket, RemoteFileBucket } from "./schema.js";
 import { FileBucketDefinitionSchema } from "./schema.js";
 
 /**
@@ -88,4 +93,36 @@ export async function readAllFileBuckets(dir: string): Promise<FileBucket[]> {
       definition: parseBucketFile(name, raw, join(dir, `${name}${SUFFIX}`)),
       raw,
     }));
+}
+
+/**
+ * Make the folder match the app's buckets, like agent skills: write each
+ * bucket's `content` exactly as received to `<name>.jsonc` where the file
+ * differs, and delete bucket files the app does not have.
+ */
+export async function writeFileBuckets(
+  dir: string,
+  remote: RemoteFileBucket[],
+): Promise<{ written: string[]; deleted: string[] }> {
+  const existing = new Map(Object.entries(await readFileBucketSources(dir)));
+  const remoteNames = new Set(remote.map((b) => b.name));
+
+  const deleted: string[] = [];
+  for (const name of existing.keys()) {
+    if (!remoteNames.has(name)) {
+      await deleteFile(join(dir, `${name}${SUFFIX}`));
+      deleted.push(name);
+    }
+  }
+
+  const written: string[] = [];
+  for (const bucket of remote) {
+    if (existing.get(bucket.name) === bucket.content) {
+      continue;
+    }
+    await writeFile(join(dir, `${bucket.name}${SUFFIX}`), bucket.content);
+    written.push(bucket.name);
+  }
+
+  return { written, deleted };
 }
