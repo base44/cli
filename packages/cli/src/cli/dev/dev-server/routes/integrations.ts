@@ -47,6 +47,23 @@ export function createIntegrationRoutes(
     },
   });
 
+  // The platform's upload is gaining optional `bucket`, `folder` and `data`
+  // fields (not shipped yet). They arrive as ordinary form fields, which multer
+  // puts on `req.body` without complaint, and locally they are dropped: the file
+  // is stored and answered exactly as without them. A bucket's access rules are
+  // the platform's to apply, so the first upload that names one says so, once.
+  let bucketWarned = false;
+  const noteBucket = (req: Request) => {
+    const bucket: unknown = req.body?.bucket;
+    if (bucketWarned || typeof bucket !== "string" || bucket === "") {
+      return;
+    }
+    bucketWarned = true;
+    logger.warn(
+      `File bucket "${bucket}" named on upload: local development stores the file without its bucket, folder, data or access rules`,
+    );
+  };
+
   const upload = multer({ storage, limits: { fileSize: MAX_FILE_SIZE } });
   const privateUpload = multer({
     storage: privateStorage,
@@ -61,6 +78,7 @@ export function createIntegrationRoutes(
         res.status(400).json({ error: "No file uploaded" });
         return;
       }
+      noteBucket(req);
       const file_url = `${baseUrl}/media/${req.file.filename}`;
       res.json({ file_url });
     },
@@ -74,6 +92,7 @@ export function createIntegrationRoutes(
         res.status(400).json({ error: "No file uploaded" });
         return;
       }
+      noteBucket(req);
       const file_uri = req.file.filename;
       res.json({ file_uri });
     },
