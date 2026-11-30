@@ -11,6 +11,7 @@ import { getBranchesCommand } from "@/cli/commands/branches/index.js";
 import { getConnectorsCommand } from "@/cli/commands/connectors/index.js";
 import { getDashboardCommand } from "@/cli/commands/dashboard/index.js";
 import { getEntitiesPushCommand } from "@/cli/commands/entities/push.js";
+import { getFileBucketsCommand } from "@/cli/commands/file-buckets/index.js";
 import { getFunctionsCommand } from "@/cli/commands/functions/index.js";
 import { getBuildCommand } from "@/cli/commands/project/build.js";
 import { getCreateCommand } from "@/cli/commands/project/create.js";
@@ -30,7 +31,7 @@ import { getWorkflowsCommand } from "@/cli/commands/workflows/index.js";
 import { getWorkspaceCommand } from "@/cli/commands/workspace/index.js";
 import { Base44Command } from "@/cli/utils/index.js";
 import { BASE44_APP_ID_ENV_VAR } from "@/core/consts.js";
-import { versionsApiEnabled } from "@/core/version/gate.js";
+import { fileBucketsEnabled, versionsApiEnabled } from "@/core/version/gate.js";
 import packageJson from "../../package.json";
 import { getDevCommand } from "./commands/dev.js";
 import { getExecCommand } from "./commands/exec.js";
@@ -100,6 +101,12 @@ export function createProgram(context: CLIContext): Command {
 
   // Register agent-skills commands
   program.addCommand(getAgentSkillsCommand());
+
+  // Registered only behind its gate, like `publish`: the platform side is not
+  // shipped, so with the gate off the commands are absent from --help.
+  if (fileBucketsEnabled()) {
+    program.addCommand(getFileBucketsCommand());
+  }
 
   // Register connectors commands
   program.addCommand(getConnectorsCommand());

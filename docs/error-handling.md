@@ -16,7 +16,8 @@ CLIError (abstract base class)
 │   ├── ConfigExistsError      # Project already exists
 │   ├── SchemaValidationError  # Zod validation failed
 │   ├── InvalidInputError      # Bad user input (template not found, etc.)
-│   └── DeploymentExistsError  # Commit already has a different build
+│   ├── DeploymentExistsError  # Commit already has a different build
+│   └── FileBucketsNotEnabledError # App does not have file buckets
 │
 └── SystemError (something broke - needs investigation)
     ├── ApiError               # HTTP/network failures
@@ -111,6 +112,7 @@ See [api-patterns.md](api-patterns.md) for the full `ApiError.fromHttpError()` p
 | `SCHEMA_INVALID` | `SchemaValidationError` | Zod validation failed |
 | `INVALID_INPUT` | `InvalidInputError` | User provided invalid input |
 | `APP_NOT_PUBLISHED` | `AppNotPublishedError` | A command needs the app's published site and the app was never published |
+| `FILE_BUCKETS_NOT_ENABLED` | `FileBucketsNotEnabledError` | The platform answered `file_buckets_not_enabled`: the app does not have file buckets |
 | `DEPLOYMENT_EXISTS` | `DeploymentExistsError` | A static deploy of a commit that already has a different build, sent without `--overwrite` |
 | `API_ERROR` | `ApiError` | API request failed |
 | `FILE_NOT_FOUND` | `FileNotFoundError` | File doesn't exist |

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   fileBucketsDeclared,
+  fileBucketsEnabled,
   versionsApiEnabled,
 } from "@/core/version/gate.js";
 
@@ -40,5 +41,20 @@ describe("fileBucketsDeclared", () => {
 
   it("is not turned on by the versions gate", () => {
     expect(fileBucketsDeclared({ BASE44_VERSIONS_API: "1" })).toBe(false);
+  });
+});
+
+describe("fileBucketsEnabled", () => {
+  it("is the one switch behind declare, deploy and the file-buckets commands", () => {
+    for (const env of [
+      {},
+      { BASE44_FILE_BUCKETS: "0" },
+      { BASE44_FILE_BUCKETS: "1" },
+      { BASE44_FILE_BUCKETS: "true" },
+    ]) {
+      expect(fileBucketsEnabled(env)).toBe(fileBucketsDeclared(env));
+    }
+    expect(fileBucketsEnabled({})).toBe(false);
+    expect(fileBucketsEnabled({ BASE44_FILE_BUCKETS: "1" })).toBe(true);
   });
 });
