@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import ky, { HTTPError, type KyResponse } from "ky";
 import { z } from "zod";
 import { getAppClient } from "@/core/clients/index.js";
@@ -6,7 +7,14 @@ import { getBase44ApiUrl, getTestOverrides } from "@/core/config.js";
 import { ApiError, SchemaValidationError } from "@/core/errors.js";
 import type { SessionArtifact } from "@/core/session-import/artifacts.js";
 
-export const MAX_SESSION_BYTES = 50 * 1024 * 1024;
+export const MAX_SESSION_BYTES = 250 * 1024 * 1024;
+// Servers before 250 MB support read only plain files of up to 50 MB, so a session that size stays plain.
+const MAX_PLAIN_BYTES = 50 * 1024 * 1024;
+
+/** The session as uploaded: gzipped when it's too large to send plain. */
+export function sessionUpload(session: Uint8Array): Uint8Array {
+  return session.length > MAX_PLAIN_BYTES ? gzipSync(session) : session;
+}
 
 const SessionImportResponseSchema = z
   .object({
@@ -94,7 +102,7 @@ function messageFor(
   }
   if (status === 404) return "Session import isn't available for this app.";
   if (status === 413)
-    return "This session is over 50 MB and can't be imported.";
+    return "This session is over 250 MB and can't be imported.";
   if (code === "unsupported_file") {
     return "That file isn't a Claude Code or Codex session.";
   }
@@ -199,7 +207,13 @@ export async function uploadSession(
   } = {},
 ): Promise<SessionImport> {
   const form = new FormData();
-  form.append("file", new Blob([content]), "session.jsonl");
+  form.append(
+    "file",
+    new Blob([content]),
+    content[0] === 0x1f && content[1] === 0x8b
+      ? "session.jsonl.gz"
+      : "session.jsonl",
+  );
   // The backend starts the new branch from this one when it's on GitHub.
   if (sourceBranch) form.append("source_branch", sourceBranch);
   for (const branch of branches) form.append("branches", branch);

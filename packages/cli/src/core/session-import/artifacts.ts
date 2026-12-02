@@ -148,6 +148,10 @@ async function inlineImages(
   );
 }
 
+/** What the request has left for artifacts after the session upload. */
+export const artifactBudget = (upload: Uint8Array) =>
+  MAX_REQUEST_BYTES - upload.length - MULTIPART_MARGIN;
+
 /**
  * The files of the artifacts a session presented (Claude Code `Artifact`
  * publishes, Codex app `open_in_codex` of a file), read from the paths those
@@ -155,7 +159,7 @@ async function inlineImages(
  */
 export async function collectArtifacts(
   session: Uint8Array,
-  budget = MAX_REQUEST_BYTES - session.length - MULTIPART_MARGIN,
+  budget = artifactBudget(session),
 ): Promise<{ artifacts: SessionArtifact[]; skipped: SkippedArtifact[] }> {
   const entries = Buffer.from(session)
     .toString("utf8")
