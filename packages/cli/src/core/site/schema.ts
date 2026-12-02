@@ -1,6 +1,9 @@
 import { z } from "zod";
-import type { SourceMapUpload } from "@/core/version/schema.js";
-import { SourceMapUploadSchema } from "@/core/version/schema.js";
+import type {
+  DeclaredSourceMap,
+  SourceMapUpload,
+} from "@/core/source-maps/schema.js";
+import { SourceMapUploadSchema } from "@/core/source-maps/schema.js";
 
 /**
  * Response from the deploy API endpoint.
@@ -89,7 +92,7 @@ export interface CreateDeploymentRequest {
    * Sent only when there is one to declare, so a build without maps sends what
    * it always did.
    */
-  source_maps?: Array<{ bundle: string; size: number; digest: string }>;
+  source_maps?: DeclaredSourceMap[];
 }
 
 export interface PresignedAssetUpload {

@@ -10,9 +10,13 @@ import type { BuildTarget } from "@/core/project/target.js";
 import type { FullStackBuild } from "@/core/site/full-stack.js";
 import { resolveFullStackBuild } from "@/core/site/full-stack.js";
 import { describeBuildOutput } from "@/core/site/manifest.js";
+import {
+  collectSourceMaps,
+  isInsideSourceMaps,
+} from "@/core/source-maps/collect.js";
+import { digestFile } from "@/core/utils/digest.js";
 import { pathExists, readJsonFile, readTextFile } from "@/core/utils/fs.js";
 import { compileActors } from "@/core/version/actors.js";
-import { digestFile } from "@/core/version/digest.js";
 import { compileBackendBundles } from "@/core/version/functions.js";
 import { tagStep } from "@/core/version/publish.js";
 import { collectRoutes } from "@/core/version/routes.js";
@@ -21,10 +25,6 @@ import type {
   ArtifactSet,
   SiteWorkerArtifact,
 } from "@/core/version/schema.js";
-import {
-  collectSourceMaps,
-  isInsideSourceMaps,
-} from "@/core/version/source-maps.js";
 
 /** Must match the server's ceiling: declaring more only earns a late rejection. */
 const MAX_FILE_COUNT = 50_000;

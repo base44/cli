@@ -9,6 +9,12 @@ import {
 } from "@/core/errors.js";
 import { putPresigned, putPresignedBody } from "@/core/site/upload.js";
 import type { ResolvedAssetsConfig } from "@/core/site/wrangler-config.js";
+import {
+  declaredSourceMap,
+  pairSourceMapUploads,
+  undeclaredSourceMapsWarning,
+  uploadSourceMaps,
+} from "@/core/source-maps/upload.js";
 import type {
   ActorArtifact,
   ArtifactFile,
@@ -25,11 +31,6 @@ import {
   DeclareVersionResponseSchema,
   EnvironmentResponseSchema,
 } from "@/core/version/schema.js";
-import {
-  declaredSourceMap,
-  pairSourceMapUploads,
-  putSourceMap,
-} from "@/core/version/source-maps.js";
 
 /**
  * Measured on the sandbox's pipe: 3 needed ~930s of the ~450s a build leaves for
@@ -270,15 +271,23 @@ export async function createVersion(
   const actorsAt = declaredFiles.length + artifacts.backendBundles.length;
   const slotCount = actorsAt + artifacts.actors.length;
 
-  const mapUploads = pairSourceMapUploads(
-    artifacts.sourceMaps,
-    declared.sourceMapUploads,
-    {
-      leftOutBecause:
-        "too large, past the build's allowance, or a Worker version's",
-      onWarning: options.onWarning,
-    },
-  );
+  // Paired by BUNDLE. This server refuses a declaration with a field it
+  // predates, so one that signed nothing did take the maps, and refused them.
+  const {
+    puts: mapUploads,
+    leftOut,
+    undeclared,
+  } = pairSourceMapUploads(artifacts.sourceMaps, declared.sourceMapUploads);
+  if (undeclared.length > 0) {
+    options.onWarning?.(undeclaredSourceMapsWarning(undeclared));
+  }
+  // Said once, as a count: the platform already recorded why each was left
+  // out, and without this a later unmapped stack trace has no visible cause.
+  if (leftOut > 0) {
+    options.onWarning?.(
+      `${leftOut} of ${artifacts.sourceMaps?.length} source maps were not accepted (too large, past the build's allowance, or a Worker version's), so their bundles have no map.`,
+    );
+  }
 
   options.progress?.onDeclared?.({
     fileCount: slotCount + mapUploads.length,
@@ -316,7 +325,7 @@ export async function createVersion(
     options.progress?.onUpload?.({ uploadedFiles, totalFiles });
   };
 
-  // One queue, so the maps share the assets' concurrency rather than adding to it.
+  const concurrency = options.concurrency ?? DEFAULT_VERSION_UPLOAD_CONCURRENCY;
   const tasks: Array<() => Promise<void>> = [
     ...declared.uploads.map((upload, index) => async () => {
       if (index < declaredFiles.length) {
@@ -334,16 +343,15 @@ export async function createVersion(
       }
       uploaded();
     }),
-    ...mapUploads.map((put) => async () => {
-      // Counted only when it landed, so the count does not claim a map the
-      // warning says is missing.
-      if (await putSourceMap(put, options.onWarning)) {
-        uploaded();
-      }
-    }),
   ];
-  await pMap(tasks, (task) => task(), {
-    concurrency: options.concurrency ?? DEFAULT_VERSION_UPLOAD_CONCURRENCY,
+  await pMap(tasks, (task) => task(), { concurrency });
+  // After everything the version needs, at the same concurrency, and within a
+  // deadline of their own, so a slow pipe can never cost the publish. A map is
+  // counted only when it landed.
+  await uploadSourceMaps(mapUploads, {
+    concurrency,
+    onWarning: options.onWarning,
+    onUploaded: uploaded,
   });
 
   return parse(

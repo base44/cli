@@ -1,5 +1,5 @@
+import { isInsideSourceMaps } from "@/core/source-maps/collect.js";
 import { pathExists } from "@/core/utils/fs.js";
-import { isInsideSourceMaps } from "@/core/version/source-maps.js";
 import { collectModules } from "./modules.js";
 import type { WorkerModule } from "./schema.js";
 import type { ResolvedWranglerConfig } from "./wrangler-config.js";

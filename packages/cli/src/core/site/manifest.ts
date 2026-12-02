@@ -1,11 +1,10 @@
-import type { Hash } from "node:crypto";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { globby } from "globby";
 import pMap from "p-map";
 import { InvalidInputError } from "@/core/errors.js";
+import { hashFileInto } from "@/core/utils/digest.js";
 import type {
   AssetFile,
   AssetManifestEntry,
@@ -106,17 +105,6 @@ export async function describeBuildOutput(
     },
     { concurrency: STAT_CONCURRENCY },
   );
-}
-
-/** Stream a file through a hash, so a large one never lands in memory whole. */
-export async function hashFileInto(
-  hash: Hash,
-  absolutePath: string,
-): Promise<Hash> {
-  for await (const chunk of createReadStream(absolutePath)) {
-    hash.update(chunk);
-  }
-  return hash;
 }
 
 /**

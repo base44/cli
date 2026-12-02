@@ -2,13 +2,9 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, posix, relative, sep, win32 } from "node:path";
 import pMap from "p-map";
 import { z } from "zod";
-import { putPresignedBody } from "@/core/site/upload.js";
+import type { SourceMapArtifact } from "@/core/source-maps/schema.js";
+import { digestFile } from "@/core/utils/digest.js";
 import { pathExists } from "@/core/utils/fs.js";
-import { digestFile } from "@/core/version/digest.js";
-import type {
-  SourceMapArtifact,
-  SourceMapUpload,
-} from "@/core/version/schema.js";
 
 /**
  * Where `@base44/vite-plugin` leaves a build's private source maps: at the
@@ -85,12 +81,10 @@ function listNames(names: string[]): string {
 }
 
 /**
- * The build's private source maps, ready to declare — or `undefined` when this
- * build has no manifest of its own, so the declaration carries no `source_maps`
- * at all. That matters: the platform's request models forbid unknown fields, so
- * a field this CLI sent to a platform that predates it would refuse the whole
- * version. A manifest of this build's is declared even with no maps (`[]`): the
- * plugin writes one so the platform can tell "no maps" from "mode off".
+ * The build's private source maps, ready to declare — `undefined` when this
+ * build has no manifest of its own, and `[]` when it has one with no map that
+ * could be declared. What each lane sends for either is that lane's rule, and
+ * is decided where it builds its request.
  *
  * The plugin clears `.base44/source-maps/` only on a build it runs in, one with
  * `BASE44_PRIVATE_SOURCE_MAPS=1`, so a later build without it leaves the last
@@ -228,90 +222,4 @@ export async function collectSourceMaps(
     { concurrency: HASH_CONCURRENCY },
   );
   return hashed.filter((map) => map !== null);
-}
-
-/** A map is addressed by the asset it maps, and carries nothing else. */
-export function declaredSourceMap({ bundle, size, digest }: SourceMapArtifact) {
-  return { bundle, size, digest };
-}
-
-/** A declared map and the PUT the server signed for it. */
-interface SourceMapPut {
-  upload: SourceMapUpload;
-  map: SourceMapArtifact;
-}
-
-/**
- * Pair each signed upload with the map it was signed for, by BUNDLE, which is a
- * map's whole address. A map the server gave no upload was left out, and gets
- * nothing; one it names that was never declared is its mistake, and a map is
- * never a reason to refuse a build.
- *
- * Maps left out are said once, as a count: the platform already recorded why
- * each was, and without this a later unmapped stack trace has no visible cause.
- * `leftOutBecause` is why a map can be left out on this lane.
- */
-export function pairSourceMapUploads(
-  maps: SourceMapArtifact[] | undefined,
-  uploads: SourceMapUpload[],
-  options: { leftOutBecause: string; onWarning?: (message: string) => void },
-): SourceMapPut[] {
-  const mapsByBundle = new Map((maps ?? []).map((map) => [map.bundle, map]));
-  const pairs = uploads.flatMap((upload) => {
-    const map = mapsByBundle.get(upload.bundle);
-    if (!map) {
-      options.onWarning?.(
-        `The server signed a source map upload for ${upload.bundle}, but no map was declared for it; skipping it.`,
-      );
-      return [];
-    }
-    // Once each: a repeated bundle would PUT the same bytes twice.
-    mapsByBundle.delete(upload.bundle);
-    return [{ upload, map }];
-  });
-
-  const leftOut = (maps?.length ?? 0) - pairs.length;
-  if (leftOut > 0) {
-    options.onWarning?.(
-      `${leftOut} of ${maps?.length} source maps were not accepted (${options.leftOutBecause}), so their bundles have no map.`,
-    );
-  }
-  return pairs;
-}
-
-/**
- * PUT one map to the URL signed for it, with the signed type, length and
- * checksum. Never throws: the platform records a map that never landed as
- * omitted, and the app it maps is complete without it. Resolves whether it
- * landed, so a progress count never claims a map the warning says is missing.
- */
-export async function putSourceMap(
-  { upload, map }: SourceMapPut,
-  onWarning?: (message: string) => void,
-): Promise<boolean> {
-  const skip = (reason: string) => {
-    onWarning?.(
-      `Source map ${map.file} did not upload, so there is none for ${map.bundle}: ${reason}`,
-    );
-    return false;
-  };
-  let body: Uint8Array;
-  try {
-    body = new Uint8Array(await readFile(map.absolutePath));
-  } catch (error) {
-    return skip(error instanceof Error ? error.message : String(error));
-  }
-  // The length is signed in; a map rewritten since it was hashed would be
-  // refused by S3 anyway, so it is not sent at all.
-  if (body.byteLength !== upload.contentLength) {
-    return skip(
-      `it is ${body.byteLength} bytes now, but ${upload.contentLength} were declared.`,
-    );
-  }
-  try {
-    await putPresignedBody({ ...upload, path: map.bundle }, body);
-    return true;
-  } catch (error) {
-    return skip(error instanceof Error ? error.message : String(error));
-  }
 }

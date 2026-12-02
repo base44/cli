@@ -445,13 +445,43 @@ describe("site deploy, for a build with private source maps", () => {
 
   it("skips a map the server signed no upload for, and says so", async () => {
     await t.givenLoggedInWithProject(fixture("with-site"));
+    await givenSourceMaps(
+      {
+        version: 1,
+        maps: [
+          ...MANIFEST.maps,
+          { file: "styles.css.map", bundle: "styles.css" },
+        ],
+      },
+      { "main.js.map": MAP, "styles.css.map": MAP },
+    );
+    mockCreate({ leaveOutSourceMaps: ["styles.css"] });
+    t.api.mockPresignedUpload("/source-maps/main.js");
+
+    const result = await t.run("site", "deploy", "-y", "--git-hash", GIT_HASH);
+
+    t.expectResult(result).toSucceed();
+    t.expectResult(result).toContain("1 of 2 source maps were not accepted");
+    expect(t.api.presignedUploadRequests.map((r) => r.path)).toEqual([
+      "/source-maps/main.js",
+    ]);
+    expect(t.api.finalizeRequests).toHaveLength(1);
+  });
+
+  it("says no more than it knows when the server signs no map at all", async () => {
+    // An unchanged redeploy whose maps are stored, and an older server, both
+    // answer this way: neither is a refusal worth claiming.
+    await t.givenLoggedInWithProject(fixture("with-site"));
     await givenSourceMaps(MANIFEST);
     mockCreate({ leaveOutSourceMaps: ["main.js"] });
 
     const result = await t.run("site", "deploy", "-y", "--git-hash", GIT_HASH);
 
     t.expectResult(result).toSucceed();
-    t.expectResult(result).toContain("1 of 1 source maps were not accepted");
+    t.expectResult(result).toContain(
+      "The server took no uploads for this build's 1 source maps",
+    );
+    t.expectResult(result).toNotContain("not accepted");
     expect(t.api.presignedUploadRequests).toHaveLength(0);
     expect(t.api.finalizeRequests).toHaveLength(1);
   });

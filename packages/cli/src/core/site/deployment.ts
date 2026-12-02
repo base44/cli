@@ -1,19 +1,21 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import pMap from "p-map";
 import { InvalidInputError } from "@/core/errors.js";
 import { getAppContext } from "@/core/project/app-config.js";
+import {
+  collectSourceMaps,
+  isInsideSourceMaps,
+} from "@/core/source-maps/collect.js";
 import type {
   SourceMapArtifact,
   SourceMapUpload,
-} from "@/core/version/schema.js";
+} from "@/core/source-maps/schema.js";
 import {
-  collectSourceMaps,
   declaredSourceMap,
-  isInsideSourceMaps,
   pairSourceMapUploads,
-  putSourceMap,
-} from "@/core/version/source-maps.js";
+  undeclaredSourceMapsWarning,
+  uploadSourceMaps,
+} from "@/core/source-maps/upload.js";
 import type { FinalizePayload } from "./api.js";
 import { createDeployment, finalizeDeployment } from "./api.js";
 import { resolveFullStackBuild } from "./full-stack.js";
@@ -101,8 +103,9 @@ export async function deployToDeployments(options: {
     config: worker?.config,
     asset_manifest: assets.manifest,
     overwrite,
-    // Only when there is a map to declare: a build without any sends exactly
-    // the request it always did.
+    // Only when there is a map to declare. The deployments API would ignore a
+    // field it predates, so this is a choice, not a requirement: a build
+    // without maps sends exactly the request it always did.
     ...(sourceMaps ? { source_maps: sourceMaps.map(declaredSourceMap) } : {}),
   });
 
@@ -112,7 +115,7 @@ export async function deployToDeployments(options: {
     { concurrency, progress },
   );
   // Before finalize, which stores the maps that landed by then.
-  await uploadSourceMaps(sourceMaps, created.sourceMapUploads, {
+  await uploadDeployedSourceMaps(sourceMaps, created.sourceMapUploads, {
     concurrency,
     progress,
   });
@@ -152,36 +155,51 @@ async function collectDeployedSourceMaps(
 }
 
 /**
- * PUT each map the server signed, at the deploy's upload concurrency. A map it
- * signed nothing for was left out and is skipped; one that fails to land is a
- * warning, and finalize records it as omitted.
+ * PUT each map the server signed, at the deploy's upload concurrency and within
+ * the map phase's deadline. A map it signed nothing for was left out and is
+ * skipped; one that fails to land is a warning, and finalize records it as
+ * omitted.
  */
-async function uploadSourceMaps(
+async function uploadDeployedSourceMaps(
   sourceMaps: SourceMapArtifact[] | undefined,
   uploads: SourceMapUpload[],
   options: { concurrency?: number; progress?: DeploymentProgress },
 ): Promise<void> {
-  const { progress } = options;
+  const warn = options.progress?.onWarning;
   if (!sourceMaps) return;
-  const puts = pairSourceMapUploads(sourceMaps, uploads, {
-    leftOutBecause:
-      "too large, past the build's allowance, naming no deployed file, or already stored for this build",
-    onWarning: progress?.onWarning,
-  });
-  let uploadedFiles = 0;
-  await pMap(
-    puts,
-    async (put) => {
-      if (await putSourceMap(put, progress?.onWarning)) {
-        uploadedFiles++;
-        progress?.onSourceMapUpload?.({
-          uploadedFiles,
-          totalFiles: puts.length,
-        });
-      }
-    },
-    { concurrency: options.concurrency ?? DEFAULT_UPLOAD_CONCURRENCY },
+  const { puts, leftOut, undeclared } = pairSourceMapUploads(
+    sourceMaps,
+    uploads,
   );
+  if (undeclared.length > 0) {
+    warn?.(undeclaredSourceMapsWarning(undeclared));
+  }
+  if (puts.length === 0) {
+    // Nothing signed reads the same for an unchanged redeploy whose maps are
+    // already stored, a server that predates maps, and every map refused —
+    // so it says no more than that.
+    warn?.(
+      `The server took no uploads for this build's ${sourceMaps.length} source maps (it may already hold them), so none were uploaded.`,
+    );
+    return;
+  }
+  if (leftOut > 0) {
+    warn?.(
+      `${leftOut} of ${sourceMaps.length} source maps were not accepted (too large, past the build's allowance, or naming no deployed file), so their bundles have no map.`,
+    );
+  }
+  let uploadedFiles = 0;
+  await uploadSourceMaps(puts, {
+    concurrency: options.concurrency ?? DEFAULT_UPLOAD_CONCURRENCY,
+    onWarning: warn,
+    onUploaded: () => {
+      uploadedFiles++;
+      options.progress?.onSourceMapUpload?.({
+        uploadedFiles,
+        totalFiles: puts.length,
+      });
+    },
+  });
 }
 
 async function resolveWorkerBuild(

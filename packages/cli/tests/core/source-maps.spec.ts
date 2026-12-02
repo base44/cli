@@ -10,43 +10,59 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { collectArtifacts } from "@/core/version/artifacts.js";
-import type { SourceMapArtifact } from "@/core/version/schema.js";
+import { collectSourceMaps } from "@/core/source-maps/collect.js";
+import type { SourceMapArtifact } from "@/core/source-maps/schema.js";
 import {
-  collectSourceMaps,
   pairSourceMapUploads,
-  putSourceMap,
-} from "@/core/version/source-maps.js";
+  uploadSourceMaps,
+} from "@/core/source-maps/upload.js";
+import { collectArtifacts } from "@/core/version/artifacts.js";
 
 const MAP = '{"version":3,"mappings":"AAAA"}';
 
 /** Paths whose read fails, as a map's would once it is gone or locked. */
 const unreadable = new Set<string>();
-/** Every map PUT, as the shared upload saw it; a bundle listed in
- * `failingPuts` is refused, as an expired URL would be. */
-const puts: Array<{ path: string; contentType: string; body: string }> = [];
+/** Every map PUT, as the shared upload saw it. A bundle in `failingPuts` is
+ * refused, as an expired URL would be; one in `hangingPuts` never answers. */
+const puts: Array<{
+  path: string;
+  contentType: string;
+  what?: string;
+  body: string;
+}> = [];
 const failingPuts = new Set<string>();
+const hangingPuts = new Set<string>();
 vi.mock("@/core/site/upload.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/core/site/upload.js")>()),
   putPresignedBody: async (
     upload: { path: string; contentType: string },
     body: Uint8Array,
+    options: { what?: string; signal?: AbortSignal } = {},
   ) => {
     if (failingPuts.has(upload.path)) {
       throw new Error("Request has expired");
     }
+    if (hangingPuts.has(upload.path)) {
+      await new Promise((_, reject) =>
+        options.signal?.addEventListener("abort", () =>
+          reject(new Error("The operation was aborted")),
+        ),
+      );
+    }
     puts.push({
       path: upload.path,
       contentType: upload.contentType,
+      what: options.what,
       body: Buffer.from(body).toString(),
     });
   },
 }));
 
-vi.mock("@/core/version/digest.js", async (importOriginal) => {
+vi.mock("@/core/utils/digest.js", async (importOriginal) => {
   const actual =
-    await importOriginal<typeof import("@/core/version/digest.js")>();
+    await importOriginal<typeof import("@/core/utils/digest.js")>();
   return {
+    ...actual,
     digestFile: async (absolutePath: string) => {
       if (unreadable.has(absolutePath)) {
         throw new Error(`EACCES: permission denied, open '${absolutePath}'`);
@@ -315,97 +331,133 @@ describe("collectArtifacts, with private source maps", () => {
   });
 });
 
-describe("pairSourceMapUploads and putSourceMap", () => {
-  let dir: string;
-  let warnings: string[];
-
-  const map = (bundle: string, size = MAP.length): SourceMapArtifact => ({
+describe("pairSourceMapUploads", () => {
+  const map = (bundle: string): SourceMapArtifact => ({
     bundle,
     file: `${bundle}.map`,
-    absolutePath: join(dir, `${bundle.replaceAll("/", "_")}.map`),
-    size,
+    absolutePath: `/maps/${bundle}.map`,
+    size: MAP.length,
     digest: sha256(MAP),
   });
-
-  const upload = (bundle: string, contentLength = MAP.length) => ({
+  const upload = (bundle: string) => ({
     bundle,
     url: `https://s3.example/${bundle}`,
     contentType: "application/x-base44-source-map",
-    contentLength,
+    contentLength: MAP.length,
     checksumSha256: "c2lnbmVk",
   });
 
-  const pair = (
-    maps: SourceMapArtifact[],
-    uploads: ReturnType<typeof upload>[],
+  it("pairs by bundle, once each, and reports what it could not pair", () => {
+    const paired = pairSourceMapUploads(
+      [map("assets/app.js"), map("assets/vendor.js")],
+      [
+        upload("assets/app.js"),
+        upload("assets/app.js"),
+        upload("assets/stray.js"),
+      ],
+    );
+
+    expect(paired.puts.map((p) => p.map.bundle)).toEqual(["assets/app.js"]);
+    expect(paired.leftOut).toBe(1);
+    expect(paired.undeclared).toEqual(["assets/app.js", "assets/stray.js"]);
+  });
+
+  it("leaves every map out when nothing was signed", () => {
+    expect(pairSourceMapUploads([map("assets/app.js")], [])).toEqual({
+      puts: [],
+      leftOut: 1,
+      undeclared: [],
+    });
+  });
+});
+
+describe("uploadSourceMaps", () => {
+  let dir: string;
+  let warnings: string[];
+
+  const put = (name: string, contentLength = MAP.length) => ({
+    map: {
+      bundle: `assets/${name}.js`,
+      file: `assets/${name}.js.map`,
+      absolutePath: join(dir, `${name}.js.map`),
+      size: MAP.length,
+      digest: sha256(MAP),
+    },
+    upload: {
+      bundle: `assets/${name}.js`,
+      url: `https://s3.example/assets/${name}.js`,
+      contentType: "application/x-base44-source-map",
+      contentLength,
+      checksumSha256: "c2lnbmVk",
+    },
+  });
+
+  const upload = (
+    list: ReturnType<typeof put>[],
+    options: { deadlineMs?: number } = {},
   ) =>
-    pairSourceMapUploads(maps, uploads, {
-      leftOutBecause: "too large",
+    uploadSourceMaps(list, {
+      concurrency: 2,
       onWarning: (message) => warnings.push(message),
+      ...options,
     });
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "b44-map-puts-"));
-    await writeFile(join(dir, "assets_app.js.map"), MAP);
-    await writeFile(join(dir, "assets_vendor.js.map"), MAP);
+    for (const name of ["app", "vendor", "chunk"]) {
+      await writeFile(join(dir, `${name}.js.map`), MAP);
+    }
     warnings = [];
     puts.length = 0;
     failingPuts.clear();
+    hangingPuts.clear();
   });
 
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it("pairs each upload with its map by bundle, and counts the maps left out", () => {
-    const pairs = pair(
-      [map("assets/app.js"), map("assets/vendor.js")],
-      [upload("assets/app.js"), upload("assets/stray.js")],
-    );
-
-    expect(pairs.map((p) => p.map.bundle)).toEqual(["assets/app.js"]);
-    expect(warnings).toEqual([
-      expect.stringContaining("assets/stray.js, but no map was declared"),
-      "1 of 2 source maps were not accepted (too large), so their bundles have no map.",
-    ]);
-  });
-
-  it("PUTs a map once, with the signed values", async () => {
-    const [put] = pair(
-      [map("assets/app.js")],
-      [upload("assets/app.js"), upload("assets/app.js")],
-    );
-
-    expect(await putSourceMap(put)).toBe(true);
+  it("PUTs each map with the signed values, named as a source map upload", async () => {
+    expect(await upload([put("app")])).toBe(1);
     expect(puts).toEqual([
       {
         path: "assets/app.js",
         contentType: "application/x-base44-source-map",
+        what: "uploading a source map",
         body: MAP,
       },
     ]);
+    expect(warnings).toEqual([]);
   });
 
-  it("sends nothing for a map whose length is not the signed one", async () => {
-    const [put] = pair(
-      [map("assets/app.js")],
-      [upload("assets/app.js", MAP.length + 1)],
-    );
-
-    expect(await putSourceMap(put, (message) => warnings.push(message))).toBe(
-      false,
-    );
+  it("sends nothing for a map whose size is not the signed one", async () => {
+    expect(await upload([put("app", MAP.length + 1)])).toBe(0);
     expect(puts).toEqual([]);
-    expect(warnings).toEqual([expect.stringContaining("did not upload")]);
+    expect(warnings).toEqual([
+      expect.stringMatching(/assets\/app\.js\.map did not upload.*bytes now/),
+    ]);
   });
 
   it("warns rather than throwing when a PUT is refused", async () => {
     failingPuts.add("assets/app.js");
-    const [put] = pair([map("assets/app.js")], [upload("assets/app.js")]);
 
-    expect(await putSourceMap(put, (message) => warnings.push(message))).toBe(
-      false,
-    );
+    expect(await upload([put("app"), put("vendor")])).toBe(1);
     expect(warnings).toEqual([expect.stringContaining("Request has expired")]);
+  });
+
+  it("drops the maps still going at the deadline, with one warning", async () => {
+    // A stalled pipe: without the deadline this would hold the build up.
+    hangingPuts.add("assets/app.js");
+    hangingPuts.add("assets/vendor.js");
+
+    expect(
+      await upload([put("app"), put("vendor"), put("chunk")], {
+        deadlineMs: 50,
+      }),
+    ).toBe(0);
+    expect(puts).toEqual([]);
+    expect(warnings).toEqual([
+      "Stopped uploading source maps after 0s so they would not hold the build up: 3 of 3 did not upload, so their bundles have no map.",
+    ]);
   });
 });
