@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -364,5 +365,193 @@ describe("site deploy — index.html staged through the presigned PUTs", () => {
     expect(t.api.finalizeRequests).toHaveLength(1);
     expect(t.api.finalizeRequests[0]).toEqual([]);
     expect(t.api.finalizeQueries[0]).toEqual({ session_id: SESSION_ID });
+  });
+});
+
+describe("site deploy, for a build with private source maps", () => {
+  const t = setupCLITests();
+
+  const MAP = '{"version":3,"sources":["src/main.ts"],"mappings":"AAAA"}';
+  const MANIFEST = {
+    version: 1,
+    maps: [{ file: "main.js.map", bundle: "main.js" }],
+  };
+
+  /** Where `@base44/vite-plugin` leaves them: beside the output, never in it. */
+  const sourceMapsDir = () =>
+    join(t.getTempDir(), "project", ".base44", "source-maps");
+
+  const givenSourceMaps = async (
+    manifest: unknown,
+    files: Record<string, string> = { "main.js.map": MAP },
+  ) => {
+    const dir = sourceMapsDir();
+    await mkdir(dir, { recursive: true });
+    for (const [file, content] of Object.entries(files)) {
+      await mkdir(join(dir, file, ".."), { recursive: true });
+      await writeFile(join(dir, file), content);
+    }
+    await writeFile(join(dir, "manifest.json"), JSON.stringify(manifest));
+  };
+
+  const sha256 = (content: string) => createHash("sha256").update(content);
+
+  /** Nothing owed but the maps, so every PUT a test sees is a map's. */
+  const mockCreate = (options: { leaveOutSourceMaps?: string[] } = {}) =>
+    t.api
+      .mockDeploymentCreateSigningSourceMaps(
+        { deployment_id: DEPLOYMENT_ID, session_id: SESSION_ID },
+        options,
+      )
+      .mockDeploymentFinalize({ deployment_id: DEPLOYMENT_ID });
+
+  it("declares each map on create and PUTs it with the signed headers before finalize", async () => {
+    await t.givenLoggedInWithProject(fixture("with-site"));
+    await givenSourceMaps(MANIFEST);
+    mockCreate();
+    t.api.mockPresignedUpload("/source-maps/main.js");
+
+    const result = await t.run("site", "deploy", "-y", "--git-hash", GIT_HASH);
+
+    t.expectResult(result).toSucceed();
+    const body = t.api.deploymentCreateRequests[0] as CreateBody & {
+      source_maps?: unknown;
+    };
+    expect(body.source_maps).toEqual([
+      {
+        bundle: "main.js",
+        size: MAP.length,
+        digest: `sha256:${sha256(MAP).digest("hex")}`,
+      },
+    ]);
+    // A map is never an asset.
+    expect(Object.keys(body.asset_manifest).sort()).toEqual([
+      "/index.html",
+      "/main.js",
+      "/styles.css",
+    ]);
+
+    expect(t.api.presignedUploadRequests).toHaveLength(1);
+    const [put] = t.api.presignedUploadRequests;
+    expect(put.path).toBe("/source-maps/main.js");
+    expect(put.data.toString()).toBe(MAP);
+    // Echoed exactly as the server signed them, never derived.
+    expect(put.contentType).toBe("application/x-base44-source-map");
+    expect(put.contentLength).toBe(String(MAP.length));
+    expect(put.checksumSha256).toBe(sha256(MAP).digest("base64"));
+    expect(put.authorization).toBeUndefined();
+    expect(t.api.finalizeRequests).toHaveLength(1);
+  });
+
+  it("skips a map the server signed no upload for, and says so", async () => {
+    await t.givenLoggedInWithProject(fixture("with-site"));
+    await givenSourceMaps(MANIFEST);
+    mockCreate({ leaveOutSourceMaps: ["main.js"] });
+
+    const result = await t.run("site", "deploy", "-y", "--git-hash", GIT_HASH);
+
+    t.expectResult(result).toSucceed();
+    t.expectResult(result).toContain("1 of 1 source maps were not accepted");
+    expect(t.api.presignedUploadRequests).toHaveLength(0);
+    expect(t.api.finalizeRequests).toHaveLength(1);
+  });
+
+  it("warns and still finalizes when a map fails to upload", async () => {
+    await t.givenLoggedInWithProject(fixture("with-site"));
+    await givenSourceMaps(MANIFEST);
+    t.api.mockError("put", "/presigned/source-maps/main.js", {
+      status: 403,
+      body: { message: "Request has expired" },
+    });
+    mockCreate();
+
+    const result = await t.run(
+      "site",
+      "deploy",
+      "-y",
+      "--git-hash",
+      GIT_HASH,
+      "--json",
+    );
+
+    t.expectResult(result).toSucceed();
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      deploymentId: DEPLOYMENT_ID,
+    });
+    t.expectResult(result).toContain("Source map main.js.map did not upload");
+    expect(t.api.finalizeRequests).toHaveLength(1);
+  });
+
+  it.each([
+    ["no manifest", async () => {}],
+    [
+      "a manifest with no maps",
+      async () => await givenSourceMaps({ version: 1, maps: [] }, {}),
+    ],
+  ])("sends the create request it always did with %s", async (_, given) => {
+    // An older server forbids nothing here, but the request must not change
+    // for a build that has nothing to declare.
+    await t.givenLoggedInWithProject(fixture("with-site"));
+    await given();
+    mockCreate();
+
+    const result = await t.run("site", "deploy", "-y", "--git-hash", GIT_HASH);
+
+    t.expectResult(result).toSucceed();
+    expect(Object.keys(t.api.deploymentCreateRequests[0] as object)).toEqual([
+      "git_hash",
+      "asset_manifest",
+    ]);
+    expect(t.api.presignedUploadRequests).toHaveLength(0);
+  });
+
+  it("deploys against a server that signs no map uploads", async () => {
+    await t.givenLoggedInWithProject(fixture("with-site"));
+    await givenSourceMaps(MANIFEST);
+    // An older server: it ignores `source_maps` and answers without the field.
+    t.api.mockDeploymentCreate({
+      deployment_id: DEPLOYMENT_ID,
+      session_id: SESSION_ID,
+      asset_uploads: null,
+    });
+    t.api.mockDeploymentFinalize({ deployment_id: DEPLOYMENT_ID });
+
+    const result = await t.run("site", "deploy", "-y", "--git-hash", GIT_HASH);
+
+    t.expectResult(result).toSucceed();
+    expect(t.api.presignedUploadRequests).toHaveLength(0);
+    expect(t.api.finalizeRequests).toHaveLength(1);
+  });
+
+  it("resolves a Worker build's bundles against its assets directory", async () => {
+    await t.givenLoggedInWithProject(fixture("fullstack-project"));
+    // The Worker serves build/client; its bundle is named from there.
+    await givenSourceMaps(
+      {
+        version: 1,
+        maps: [
+          { file: "assets/app-123.js.map", bundle: "assets/app-123.js" },
+          // A Worker module, not a file the deployment serves as an asset.
+          { file: "index.js.map", bundle: "index.js" },
+        ],
+      },
+      { "assets/app-123.js.map": MAP, "index.js.map": MAP },
+    );
+    mockCreate();
+    t.api.mockPresignedUpload("/source-maps/assets/app-123.js");
+
+    const result = await t.run("site", "deploy", "-y", "--git-hash", GIT_HASH);
+
+    t.expectResult(result).toSucceed();
+    const body = t.api.deploymentCreateRequests[0] as CreateBody & {
+      source_maps?: Array<{ bundle: string }>;
+    };
+    expect(body.config?.main).toBe("index.js");
+    expect(body.source_maps?.map((m) => m.bundle)).toEqual([
+      "assets/app-123.js",
+    ]);
+    expect(t.api.presignedUploadRequests.map((r) => r.path)).toEqual([
+      "/source-maps/assets/app-123.js",
+    ]);
   });
 });

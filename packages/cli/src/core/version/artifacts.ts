@@ -309,9 +309,11 @@ export async function collectArtifacts(
         entryFile: ENTRY,
         exclude,
       });
-  const sourceMaps = await collectSourceMaps(target.root, assets, {
-    onWarning: options.onWarning,
-  });
+  const sourceMaps = await collectSourceMaps(
+    target.root,
+    assets.map((asset) => asset.path),
+    { onWarning: options.onWarning },
+  );
   return {
     assets,
     ...(siteWorker ? { siteWorker } : {}),

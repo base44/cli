@@ -186,16 +186,30 @@ const PresignedPutSchema = z.object({
   checksum_sha256: z.string(),
 });
 
+/**
+ * A presigned PUT for one private source map, named by the bundle it maps. The
+ * same shape on both lanes that take maps: a version's declare and a
+ * deployment's create.
+ */
+export const SourceMapUploadSchema = PresignedPutSchema.extend({
+  bundle: z.string(),
+}).transform((upload) => ({
+  bundle: upload.bundle,
+  url: upload.url,
+  contentType: upload.content_type,
+  contentLength: upload.content_length,
+  checksumSha256: upload.checksum_sha256,
+}));
+
+export type SourceMapUpload = z.infer<typeof SourceMapUploadSchema>;
+
 export const DeclareVersionResponseSchema = z
   .object({
     session_id: z.string(),
     uploads: z.array(PresignedPutSchema.extend({ path: z.string() })),
     /** One per source map the platform accepted. Absent from a server that
      * predates them, and from any declaration that carried none. */
-    source_map_uploads: z
-      .array(PresignedPutSchema.extend({ bundle: z.string() }))
-      .optional()
-      .default([]),
+    source_map_uploads: z.array(SourceMapUploadSchema).optional().default([]),
   })
   .transform((data) => ({
     sessionId: data.session_id,
@@ -206,13 +220,7 @@ export const DeclareVersionResponseSchema = z
       contentLength: upload.content_length,
       checksumSha256: upload.checksum_sha256,
     })),
-    sourceMapUploads: data.source_map_uploads.map((upload) => ({
-      bundle: upload.bundle,
-      url: upload.url,
-      contentType: upload.content_type,
-      contentLength: upload.content_length,
-      checksumSha256: upload.checksum_sha256,
-    })),
+    sourceMapUploads: data.source_map_uploads,
   }));
 
 export const CreateVersionResponseSchema = z

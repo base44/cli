@@ -256,6 +256,14 @@ interface DeploymentCreateResponse {
   /** True once the server stages index.html with the presigned PUTs, so
    * finalize carries no file parts at all for a static build. */
   index_html_staged?: boolean;
+  /** One presigned PUT per declared private source map the server accepted. */
+  source_map_uploads?: Array<{
+    bundle: string;
+    url: string;
+    content_type: string;
+    content_length: number;
+    checksum_sha256: string;
+  }>;
 }
 
 interface DeploymentFinalizeResponse {
@@ -332,6 +340,8 @@ interface CapturedPresignedUpload {
   path: string;
   authorization?: string;
   contentType?: string;
+  contentLength?: string;
+  checksumSha256?: string;
   data: Buffer;
 }
 
@@ -799,6 +809,52 @@ export class TestAPIServer {
   }
 
   /**
+   * Same as {@link mockDeploymentCreate}, but signs each declared `source_maps`
+   * entry a PUT at `/presigned/source-maps/<bundle>` in `source_map_uploads`,
+   * except the bundles in `options.leaveOutSourceMaps` — what the server does
+   * with a map that is too large, past the allowance, or already stored.
+   */
+  mockDeploymentCreateSigningSourceMaps(
+    response: Omit<DeploymentCreateResponse, "source_map_uploads">,
+    options: { leaveOutSourceMaps?: string[] } = {},
+  ): this {
+    this.pendingRoutes.push({
+      method: "POST",
+      path: `/api/apps/${this.appId}/deployments`,
+      handler: (req, res) => {
+        this.deploymentCreateRequests.push(req.body);
+        const declared =
+          (
+            req.body as {
+              source_maps?: Array<{
+                bundle: string;
+                size: number;
+                digest: string;
+              }>;
+            }
+          ).source_maps ?? [];
+        res.status(200).json({
+          ...response,
+          source_map_uploads: declared
+            .filter((map) => !options.leaveOutSourceMaps?.includes(map.bundle))
+            .map((map) => ({
+              bundle: map.bundle,
+              url: `${this.baseUrl}/presigned/source-maps/${map.bundle}`,
+              // Not JSON, though a map is: this server would parse it.
+              content_type: "application/x-base44-source-map",
+              content_length: map.size,
+              checksum_sha256: Buffer.from(
+                map.digest.replace("sha256:", ""),
+                "hex",
+              ).toString("base64"),
+            })),
+        });
+      },
+    });
+    return this;
+  }
+
+  /**
    * Register a Cloudflare-style assets upload endpoint: serves
    * POST /cf-assets/upload — point the cf arm's `url` at
    * `${baseUrl}/cf-assets/upload`. Captures each request in
@@ -853,6 +909,10 @@ export class TestAPIServer {
           path,
           authorization: req.headers.authorization,
           contentType: req.headers["content-type"],
+          contentLength: req.headers["content-length"],
+          checksumSha256: req.headers["x-amz-checksum-sha256"] as
+            | string
+            | undefined,
           data: req.body as Buffer,
         });
         res.status(200).end();

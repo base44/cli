@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { SourceMapUpload } from "@/core/version/schema.js";
+import { SourceMapUploadSchema } from "@/core/version/schema.js";
 
 /**
  * Response from the deploy API endpoint.
@@ -55,6 +57,8 @@ export interface DeploymentProgress {
   onAssets?: (info: { totalAssets: number; newAssets: number }) => void;
   onAssetUpload?: (progress: AssetUploadProgress) => void;
   onWorker?: (info: { moduleCount: number }) => void;
+  /** Counts the private source maps that landed, of those signed. */
+  onSourceMapUpload?: (progress: AssetUploadProgress) => void;
 }
 
 /**
@@ -80,6 +84,12 @@ export interface CreateDeploymentRequest {
    * build: the same build deploys as a no-op, a different one is refused.
    */
   overwrite?: boolean;
+  /**
+   * The build's private source maps, each named by the deployed file it maps.
+   * Sent only when there is one to declare, so a build without maps sends what
+   * it always did.
+   */
+  source_maps?: Array<{ bundle: string; size: number; digest: string }>;
 }
 
 export interface PresignedAssetUpload {
@@ -163,6 +173,9 @@ export const CreateDeploymentResponseSchema = z
     // Absent on a server predating staged entry points, where finalize is still
     // the only thing that writes index.html.
     index_html_staged: z.boolean().optional().default(false),
+    // One per declared map the server accepted. Absent from a server that
+    // predates them, and from a create that declared none.
+    source_map_uploads: z.array(SourceMapUploadSchema).optional().default([]),
   })
   .transform(
     (
@@ -172,10 +185,12 @@ export const CreateDeploymentResponseSchema = z
       sessionId: string;
       assetUploads: CfAssetUploads | S3AssetUploads | null;
       indexHtmlStaged: boolean;
+      sourceMapUploads: SourceMapUpload[];
     } => ({
       deploymentId: data.deployment_id,
       sessionId: data.session_id,
       indexHtmlStaged: data.index_html_staged,
+      sourceMapUploads: data.source_map_uploads,
       assetUploads:
         data.asset_uploads == null
           ? null

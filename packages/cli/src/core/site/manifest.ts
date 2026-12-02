@@ -152,15 +152,23 @@ async function hashAssetFile(
  * `.assetsignore` at the assets root with full gitignore semantics, negation
  * included. Caps the total file count at 100,000; there is no per-file size
  * limit — files are hashed in chunks, never read whole.
+ *
+ * `exclude` drops files before they are counted or hashed — the build's private
+ * source maps, when the assets directory contains them.
  */
 export async function buildAssetManifest(
   assetsDir: string,
   appId: string,
+  options: { exclude?: (absolutePath: string) => boolean } = {},
 ): Promise<AssetManifestResult> {
   const manifest: Record<string, AssetManifestEntry> = {};
   const filesByHash = new Map<string, AssetFile>();
 
-  const files = await describeBuildOutput(assetsDir);
+  const { exclude } = options;
+  const walked = await describeBuildOutput(assetsDir);
+  const files = exclude
+    ? walked.filter((file) => !exclude(file.absolutePath))
+    : walked;
 
   if (files.length > MAX_ASSET_COUNT) {
     throw new InvalidInputError(

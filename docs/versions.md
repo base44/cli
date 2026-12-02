@@ -107,7 +107,7 @@ The response's `source_map_uploads` holds one presigned PUT per map the platform
 
 The maps are **never** assets: any file under `.base44/source-maps/` is dropped from the asset walk before it is counted or hashed, so maps cannot push a build past the file limit. This only matters for an output folder that contains the project root's `.base44/`.
 
-`site deploy` does not declare maps. Its `--git-hash` lane is the separate deployments API ([Deployments](deployments.md)), not this one, and both of its lanes upload only the output folder.
+`site deploy --git-hash` declares the same maps through the deployments API — see [Private source maps](deployments.md#private-source-maps). Both lanes share `source-maps.ts`: `collectSourceMaps` (given the bundle paths each lane serves), `declaredSourceMap`, `pairSourceMapUploads` (the pairing and the one left-out warning) and `putSourceMap` (one PUT that warns rather than throws, and sends nothing when the map's length is no longer the signed one).
 
 ## Why the digest is signed into the URL
 
