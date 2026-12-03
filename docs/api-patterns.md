@@ -117,13 +117,13 @@ export const ProjectSchema = z
     id: z.string(),
     name: z.string(),
     user_description: z.string().optional().nullable(),
-    is_managed_source_code: z.boolean().optional(),
+    is_managed_source_code: z.boolean().nullish(),
   })
   .transform((data) => ({
     id: data.id,
     name: data.name,
     userDescription: data.user_description,
-    isManagedSourceCode: data.is_managed_source_code,
+    isManagedSourceCode: data.is_managed_source_code ?? undefined,
   }));
 
 export type Project = z.infer<typeof ProjectSchema>;
@@ -132,6 +132,7 @@ export type Project = z.infer<typeof ProjectSchema>;
 **Important**:
 - `z.infer<typeof Schema>` gives the **transformed** type (camelCase)
 - Test mocks should use **snake_case** (matching the real API); Zod handles the transformation
+- **Optional response fields are `.nullish()`, not `.optional()`** - the API sends a missing value as `null` as often as it omits the key (e.g. `user_email` on a connector with no stored account), and `.optional()` rejects `null`, failing the whole command. Normalize with `?? undefined` in the transform so consumers see `T | undefined`. Keep `.nullable()` without `?? undefined` only where `null` itself means something to the caller
 - See `packages/cli/src/core/auth/schema.ts` and `packages/cli/src/core/site/schema.ts` for more examples
 
 ## API Error Handling Pattern
