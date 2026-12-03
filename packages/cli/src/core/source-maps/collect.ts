@@ -2,9 +2,9 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, posix, relative, sep, win32 } from "node:path";
 import pMap from "p-map";
 import { z } from "zod";
+import type { SourceMapArtifact } from "@/core/source-maps/schema.js";
+import { digestFile } from "@/core/utils/digest.js";
 import { pathExists } from "@/core/utils/fs.js";
-import { digestFile } from "@/core/version/digest.js";
-import type { ArtifactFile, SourceMapArtifact } from "@/core/version/schema.js";
 
 /**
  * Where `@base44/vite-plugin` leaves a build's private source maps: at the
@@ -81,12 +81,10 @@ function listNames(names: string[]): string {
 }
 
 /**
- * The build's private source maps, ready to declare — or `undefined` when this
- * build has no manifest of its own, so the declaration carries no `source_maps`
- * at all. That matters: the platform's request models forbid unknown fields, so
- * a field this CLI sent to a platform that predates it would refuse the whole
- * version. A manifest of this build's is declared even with no maps (`[]`): the
- * plugin writes one so the platform can tell "no maps" from "mode off".
+ * The build's private source maps, ready to declare — `undefined` when this
+ * build has no manifest of its own, and `[]` when it has one with no map that
+ * could be declared. What each lane sends for either is that lane's rule, and
+ * is decided where it builds its request.
  *
  * The plugin clears `.base44/source-maps/` only on a build it runs in, one with
  * `BASE44_PRIVATE_SOURCE_MAPS=1`, so a later build without it leaves the last
@@ -96,10 +94,14 @@ function listNames(names: string[]): string {
  * Nothing here fails a publish. A manifest that cannot be read, or an entry that
  * names a file outside the folder or an asset the build did not emit, is left
  * out with a warning; the app is the same app with or without its maps.
+ *
+ * `bundles` are the files the build deploys, relative to the folder they are
+ * served from and without a leading "/" — a version's asset paths, or a
+ * deployment's manifest keys — which is what a manifest's `bundle` names.
  */
 export async function collectSourceMaps(
   projectRoot: string,
-  assets: ArtifactFile[],
+  bundles: Iterable<string>,
   options: { onWarning?: (message: string) => void } = {},
 ): Promise<SourceMapArtifact[] | undefined> {
   const warn = options.onWarning ?? (() => {});
@@ -127,9 +129,9 @@ export async function collectSourceMaps(
     return undefined;
   }
 
-  const assetsByPath = new Map(assets.map((asset) => [asset.path, asset]));
+  const deployed = new Set(bundles);
   /** Every entry's bundle this build emitted, whatever else is wrong with it. */
-  const matched = new Set<ArtifactFile>();
+  const matched = new Set<string>();
   const seenBundles = new Set<string>();
   /** Reported once, together: one per entry would be one per map per publish. */
   const unmatched: string[] = [];
@@ -153,14 +155,11 @@ export async function collectSourceMaps(
       );
       continue;
     }
-    const asset = isPlainRelativePath(bundle)
-      ? assetsByPath.get(bundle)
-      : undefined;
-    if (!asset) {
+    if (!isPlainRelativePath(bundle) || !deployed.has(bundle)) {
       unmatched.push(bundle);
       continue;
     }
-    matched.add(asset);
+    matched.add(bundle);
     if (seenBundles.has(bundle)) {
       warn(
         `Skipping source map ${file}: another map in ${manifestName} already names ${bundle}.`,
