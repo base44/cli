@@ -35,7 +35,7 @@ describe("media in dev", () => {
     expect(await fileRes.text()).toBe("hello world");
   });
 
-  it("accepts the bucket, folder and data upload fields and stores the file as without them", async () => {
+  it("accepts the bucket and data upload fields and stores the file as without them", async () => {
     // The platform's upload is gaining these; locally they are dropped and no
     // bucket rules are applied.
     const file = new File(["in a bucket"], "contract.txt", {
@@ -45,7 +45,6 @@ describe("media in dev", () => {
     const bucketFields = {
       file,
       bucket: "Contracts",
-      folder: "2026/Q3",
       data: { client: "acme" },
     };
     const { file_uri } =

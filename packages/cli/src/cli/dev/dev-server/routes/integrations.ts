@@ -47,8 +47,8 @@ export function createIntegrationRoutes(
     },
   });
 
-  // The platform's upload is gaining optional `bucket`, `folder` and `data`
-  // fields (not shipped yet). They arrive as ordinary form fields, which multer
+  // The platform's upload is gaining optional `bucket` and `data` fields
+  // (not shipped yet). They arrive as ordinary form fields, which multer
   // puts on `req.body` without complaint, and locally they are dropped: the file
   // is stored and answered exactly as without them. A bucket's access rules are
   // the platform's to apply, so the first upload that names one says so, once.
@@ -60,7 +60,7 @@ export function createIntegrationRoutes(
     }
     bucketWarned = true;
     logger.warn(
-      `File bucket "${bucket}" named on upload: local development stores the file without its bucket, folder, data or access rules`,
+      `File bucket "${bucket}" named on upload: local development stores the file without its bucket, data or access rules`,
     );
   };
 
