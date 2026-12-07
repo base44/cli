@@ -321,4 +321,22 @@ describe("applyActorCompat", () => {
     expect(forwarded.headers.get("base44-functions-version")).toBe("prod");
     expect(await forwarded.text()).toBe(body);
   });
+
+  it("takes a room's location hint only when the actor names a Cloudflare region", async () => {
+    const entry = "base44/actors/GameRoom/entry.ts";
+    const result = applyActorCompat(entry, { [entry]: ACTOR_HANDLER })!;
+    const moduleUrl = `data:text/javascript;base64,${Buffer.from(result.files[ACTOR_AUTH_FILENAME]).toString("base64")}`;
+    const { roomLocationHint } = await import(/* @vite-ignore */ moduleUrl);
+    const actor = (locationHint?: (room: string) => unknown) => ({ locationHint });
+
+    expect(roomLocationHint(actor((room) => (room === "eu-1" ? "weur" : "apac")), "eu-1")).toBe("weur");
+    expect(roomLocationHint(actor(() => "apac"), "any")).toBe("apac");
+    expect(roomLocationHint(actor(), "eu-1")).toBeUndefined();
+    expect(roomLocationHint(actor(() => "eu"), "eu-1")).toBeUndefined();
+    expect(roomLocationHint(actor(async () => "weur"), "eu-1")).toBeUndefined();
+    expect(roomLocationHint(actor(() => { throw new Error("no"); }), "eu-1")).toBeUndefined();
+    expect(result.files[ACTOR_ENTRY_FILENAME]).toContain(
+      "doNs.get(doNs.idFromName(room), locationHint ? { locationHint } : undefined)",
+    );
+  });
 });
