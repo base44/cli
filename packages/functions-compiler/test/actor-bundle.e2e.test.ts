@@ -525,4 +525,32 @@ describe("actor bundling via base44:runtime/actors", () => {
       await unlisted.mf.dispose();
     }
   });
+
+  it("opens rooms whatever the actor's locationHint returns", async () => {
+    const { mf, callToken, post } = await actorWorker([
+      'import { Actor } from "base44:runtime/actors";',
+      "export default class GameRoom extends Actor {",
+      "  static callable = ['where'];",
+      "  static locationHint(room) {",
+      "    if (room === 'eu-1') return 'weur';",
+      "    if (room === 'bad-1') return 'mars';",
+      "    throw new Error('no region');",
+      "  }",
+      "  where() { return this.name; }",
+      "  handleConnect() {}",
+      "  handleMessage() {}",
+      "  handleClose() {}",
+      "}",
+    ].join("\n"));
+    const body = JSON.stringify({ method: "where" });
+    try {
+      for (const room of ["eu-1", "bad-1", "any-1"]) {
+        const response = await post(room, await callToken(room, body), body);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toBe(room);
+      }
+    } finally {
+      await mf.dispose();
+    }
+  });
 });

@@ -14,9 +14,13 @@ import {
 import type { FullStackBuild } from "@/core/site/full-stack.js";
 import { resolveFullStackBuild } from "@/core/site/full-stack.js";
 import { describeBuildOutput } from "@/core/site/manifest.js";
+import {
+  collectSourceMaps,
+  isInsideSourceMaps,
+} from "@/core/source-maps/collect.js";
+import { digestFile } from "@/core/utils/digest.js";
 import { pathExists, readJsonFile, readTextFile } from "@/core/utils/fs.js";
 import { compileActors } from "@/core/version/actors.js";
-import { digestFile } from "@/core/version/digest.js";
 import { compileBackendBundles } from "@/core/version/functions.js";
 import { fileBucketsDeclared } from "@/core/version/gate.js";
 import { tagStep } from "@/core/version/publish.js";
@@ -26,10 +30,6 @@ import type {
   ArtifactSet,
   SiteWorkerArtifact,
 } from "@/core/version/schema.js";
-import {
-  collectSourceMaps,
-  isInsideSourceMaps,
-} from "@/core/version/source-maps.js";
 
 /** Must match the server's ceiling: declaring more only earns a late rejection. */
 const MAX_FILE_COUNT = 50_000;
@@ -293,7 +293,12 @@ export async function collectResources(
  */
 export async function collectArtifacts(
   target: BuildTarget,
-  options: { routesFile?: string; onWarning?: (message: string) => void } = {},
+  options: {
+    routesFile?: string;
+    onWarning?: (message: string) => void;
+    /** The secrets mode the backend functions compile in — see {@link compileBackendBundles}. */
+    runtimeSecrets?: boolean;
+  } = {},
 ): Promise<ArtifactSet> {
   const built = await resolveFullStackBuild(target.root);
   const siteWorker = built ? await describeSiteWorker(built) : null;
@@ -314,9 +319,11 @@ export async function collectArtifacts(
         entryFile: ENTRY,
         exclude,
       });
-  const sourceMaps = await collectSourceMaps(target.root, assets, {
-    onWarning: options.onWarning,
-  });
+  const sourceMaps = await collectSourceMaps(
+    target.root,
+    assets.map((asset) => asset.path),
+    { onWarning: options.onWarning },
+  );
   return {
     assets,
     ...(siteWorker ? { siteWorker } : {}),
@@ -326,6 +333,7 @@ export async function collectArtifacts(
       compileBackendBundles(
         target.root,
         join(target.configDir, target.functionsDir),
+        { runtimeSecrets: options.runtimeSecrets },
       ),
     ),
     actors: await tagStep("build", () =>

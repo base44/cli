@@ -2,6 +2,8 @@ import type { ShardWrapper } from "@base44/functions-compiler";
 import { z } from "zod";
 import type { ModuleType } from "@/core/site/schema.js";
 import type { ResolvedAssetsConfig } from "@/core/site/wrangler-config.js";
+import type { SourceMapArtifact } from "@/core/source-maps/schema.js";
+import { SourceMapUploadSchema } from "@/core/source-maps/schema.js";
 
 /**
  * A file the build produced. `digest` is a full sha256, signed into the upload
@@ -126,22 +128,6 @@ export interface ArtifactSet {
   sourceMaps?: SourceMapArtifact[];
 }
 
-/**
- * A private source map the build left beside its output, never inside it. Stored
- * by the platform and never served, so it is no asset: it is named by the asset
- * it maps, and that asset is its whole address.
- */
-export interface SourceMapArtifact {
-  /** The asset it maps, build-relative like {@link ArtifactFile.path}. */
-  bundle: string;
-  /** Where the map is, relative to `.base44/source-maps/` — for messages. */
-  file: string;
-  absolutePath: string;
-  size: number;
-  /** A full sha256, as for {@link ArtifactFile.digest}. */
-  digest: string;
-}
-
 /** The app's routes, in its router's order: a tie between two matching routes
  * goes to the first. */
 export interface RoutesArtifact {
@@ -198,10 +184,7 @@ export const DeclareVersionResponseSchema = z
     uploads: z.array(PresignedPutSchema.extend({ path: z.string() })),
     /** One per source map the platform accepted. Absent from a server that
      * predates them, and from any declaration that carried none. */
-    source_map_uploads: z
-      .array(PresignedPutSchema.extend({ bundle: z.string() }))
-      .optional()
-      .default([]),
+    source_map_uploads: z.array(SourceMapUploadSchema).optional().default([]),
   })
   .transform((data) => ({
     sessionId: data.session_id,
@@ -212,13 +195,7 @@ export const DeclareVersionResponseSchema = z
       contentLength: upload.content_length,
       checksumSha256: upload.checksum_sha256,
     })),
-    sourceMapUploads: data.source_map_uploads.map((upload) => ({
-      bundle: upload.bundle,
-      url: upload.url,
-      contentType: upload.content_type,
-      contentLength: upload.content_length,
-      checksumSha256: upload.checksum_sha256,
-    })),
+    sourceMapUploads: data.source_map_uploads,
   }));
 
 export const CreateVersionResponseSchema = z

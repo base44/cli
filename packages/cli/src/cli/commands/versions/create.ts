@@ -4,6 +4,7 @@ import {
   gitHashOption,
   outputDirOption,
   routesFileOption,
+  runtimeSecretsOption,
 } from "@/cli/commands/versions/options.js";
 import type { CLIContext, RunCommandResult } from "@/cli/types.js";
 import { Base44Command, requireApp } from "@/cli/utils/index.js";
@@ -16,6 +17,7 @@ interface CreateOptions {
   gitHash?: string;
   concurrency?: number;
   routesFile?: string;
+  runtimeSecrets?: boolean;
 }
 
 /** Record a build that already exists. No build of its own, and no deploy. */
@@ -41,6 +43,7 @@ async function createAction(
           await collectArtifacts(target, {
             routesFile: options.routesFile,
             onWarning,
+            runtimeSecrets: options.runtimeSecrets,
           }),
           {
             sourceCommit: gitHash,
@@ -80,5 +83,6 @@ export function getVersionCreateCommand(): Command {
     .addOption(gitHashOption())
     .addOption(concurrencyOption())
     .addOption(routesFileOption())
+    .addOption(runtimeSecretsOption())
     .action(createAction);
 }

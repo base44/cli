@@ -1,6 +1,6 @@
 # Deployments
 
-**Keywords:** deployments, full-stack, Cloudflare Workers, wrangler, no_bundle, asset manifest, hash, git hash, commit, buckets, presigned, S3, upload session, finalize, .assetsignore, negation, concurrency, .wrangler/deploy/config.json, static site, publish, --publish, target
+**Keywords:** deployments, full-stack, Cloudflare Workers, wrangler, no_bundle, asset manifest, hash, git hash, commit, buckets, presigned, S3, upload session, finalize, .assetsignore, negation, concurrency, .wrangler/deploy/config.json, static site, publish, --publish, target, private source maps, source_maps, source_map_uploads, .base44/source-maps
 
 Deployments ship an app's built output addressed by the commit that produced it. This is a transport of the site module, not a module of its own, so it lives directly in `src/core/site/`: `deployment.ts` (the flow), `wrangler-config.ts` (artifact detection), `modules.ts` (worker module collection), `manifest.ts` (asset walk + hashing), `upload.ts` (bucket and presigned uploads), `git-hash.ts` (the commit address), with the requests and responses in the shared `api.ts` / `schema.ts` next to the legacy tar.gz upload.
 
@@ -48,6 +48,16 @@ The resolved config must have `no_bundle: true`; otherwise the deploy fails with
 
    Returns `{deployment_id}` for both.
 
+## Private Source Maps
+
+When `@base44/vite-plugin` left a build's private maps in `.base44/source-maps/` with a `manifest.json` (`BASE44_PRIVATE_SOURCE_MAPS=1`), `deployToDeployments()` declares them on create and uploads them before finalize, the way a version does ([Versions → Private source maps](versions.md#private-source-maps)) and through the same code in `core/source-maps/`. The server side is base44-dev/apper#48952.
+
+- **Matched against what this deployment serves.** `collectSourceMaps` is given the manifest's paths without their leading `/` — the output directory's for a static build, the Worker's **assets directory**'s for a Worker build, since a manifest's `bundle` is relative to the folder the files are served from. An entry naming anything else (a Worker module, a file from an earlier build) is skipped with the usual summary warning.
+- **Create.** `source_maps: [{bundle, size, digest}]`, `digest` the full `sha256:<hex>` of the map's bytes. **Only when there is at least one map to declare**: with no manifest, an unreadable or leftover one, or one with no maps, the request is byte for byte what it was before — no `source_maps` key. This is a choice, not a requirement: the deployments API ignores a field it predates. It differs from the version lane, which must send `[]` for an empty manifest.
+- **Upload.** The response's `source_map_uploads: [{bundle, url, content_type, content_length, checksum_sha256}]` are paired with the declared maps by `bundle`, after the assets have uploaded and before finalize, at the deploy's `--concurrency`, within the shared 60s deadline for the map phase (30s an attempt), so maps can never push a sandbox build past its timeout. Each map is PUT with the signed `Content-Type` and `x-amz-checksum-sha256` sent verbatim, and a body of exactly `content_length` bytes. A server that predates maps answers without the field; that is no uploads.
+- **Never fatal.** A declared map with no upload was left out by the server (too large, past the build's allowance, or naming no deployed file): nothing is sent, and the count is one warning. When the server signs **no** upload at all, the warning says only that: an unchanged redeploy whose maps are already stored and an older server answer the same way, and neither is a refusal. A PUT that fails after its retries, or is dropped at the deadline, is a warning too; finalize records that map as omitted.
+- **Never assets, never modules.** Files under `.base44/source-maps/` are dropped from the asset walk (`buildAssetManifest`'s `exclude`) and from the Worker's modules (`collectModules`'s `exclude`, from `resolveFullStackBuild`), which only matters when the assets or Worker directory contains the project root. This is unrelated to a Worker's own `.map` modules below, which are unchanged.
+
 ## Asset Manifest & Hashing
 
 `hash = first 32 hex chars of sha256(utf8(app_id) || raw file bytes)` — see `hashAsset()` in `src/core/site/manifest.ts`. The app-id salt is a cache-poisoning defense: a tenant can only produce hash collisions with its own files.
@@ -62,7 +72,7 @@ Entry = `main` from the wrangler config. With `no_bundle: true`, every file unde
 
 ## Command UX
 
-**`base44 site deploy [--git-hash <hash>] [--concurrency <n>] [--build|--no-build] [--publish] [--overwrite]`** — the optional build step is `maybeBuildBeforeDeploy` (`--build` forces it, `--no-build` skips it, otherwise an interactive ask whenever the project has a `site` block, since `buildCommand` defaults inside one). It runs **before** the deploy confirmation, so the prompt is the last gate before anything leaves the machine. Progress: "Found N static assets (M new)" → "Uploaded X of Y assets" → "Deploying worker (K modules)…" (only when there is one) → outro `Deployment <id> (commit <hash>)`. Under `--json`, stdout is a single `{deploymentId, gitHash, published}` document.
+**`base44 site deploy [--git-hash <hash>] [--concurrency <n>] [--build|--no-build] [--publish] [--overwrite]`** — the optional build step is `maybeBuildBeforeDeploy` (`--build` forces it, `--no-build` skips it, otherwise an interactive ask whenever the project has a `site` block, since `buildCommand` defaults inside one). It runs **before** the deploy confirmation, so the prompt is the last gate before anything leaves the machine. Progress: "Found N static assets (M new)" → "Uploaded X of Y assets" → "Uploaded X of Y source maps" (only when the build has some) → "Deploying worker (K modules)…" (only when there is one) → outro `Deployment <id> (commit <hash>)`. Under `--json`, stdout is a single `{deploymentId, gitHash, published}` document.
 
 **"Site" is the only word for it in user-facing copy.** A site is whatever we deploy, worker or no worker, so the prompt, spinner, success line and errors say "site" and never distinguish the two — the distinction is ours, not the user's, and a deploy that reports itself differently depending on the build reads as two products. Internally the code says "worker" for the thing that may or may not be there.
 

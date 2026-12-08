@@ -39,6 +39,25 @@ describe("buildAssetManifest", () => {
     await rm(assetsDir, { recursive: true, force: true });
   });
 
+  it("leaves out excluded files before they are counted or hashed", async () => {
+    // An assets directory that is the project root walks into the private
+    // source maps, which are never assets.
+    const mapsDir = join(assetsDir, ".base44", "source-maps");
+    await mkdir(mapsDir, { recursive: true });
+    await writeFile(join(assetsDir, "index.html"), "<h1>Hello</h1>\n");
+    await writeFile(join(mapsDir, "app.js.map"), "{}");
+    await writeFile(join(mapsDir, "manifest.json"), "{}");
+
+    const { manifest, filesByHash } = await buildAssetManifest(
+      assetsDir,
+      "test-app-id",
+      { exclude: (absolutePath) => absolutePath.startsWith(mapsDir) },
+    );
+
+    expect(Object.keys(manifest)).toEqual(["/index.html"]);
+    expect(filesByHash.size).toBe(1);
+  });
+
   it("builds manifest keys as /-prefixed forward-slash paths with hash and size", async () => {
     await writeFile(join(assetsDir, "index.html"), "<h1>Hello</h1>\n");
     await mkdir(join(assetsDir, "assets"));
