@@ -36,7 +36,6 @@
     "zod": "3.25.76"
   },
   "devDependencies": {
-    "@base44/sdk": "0.8.63",
     "@deno/shim-deno": "0.19.2",
     "@types/node": "^22.10.0",
     "miniflare": "^4.20260529.0",

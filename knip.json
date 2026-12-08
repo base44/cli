@@ -41,7 +41,6 @@
         "src/private-data-sources/**"
       ],
       "ignoreDependencies": [
-        "@base44/sdk",
         "@deno/shim-deno"
       ]
     },
