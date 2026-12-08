@@ -5,6 +5,7 @@ import {
   gitHashOption,
   outputDirOption,
   routesFileOption,
+  runtimeSecretsOption,
   targetOption,
 } from "@/cli/commands/versions/options.js";
 import type { CLIContext, RunCommandResult } from "@/cli/types.js";
@@ -24,6 +25,7 @@ interface PublishOptions {
   target?: string;
   concurrency?: number;
   routesFile?: string;
+  runtimeSecrets?: boolean;
 }
 
 /**
@@ -68,6 +70,7 @@ async function publishAction(
           collectArtifacts(target, {
             routesFile: options.routesFile,
             onWarning,
+            runtimeSecrets: options.runtimeSecrets,
           }),
         );
         return await publishVersion(artifacts, {
@@ -114,5 +117,6 @@ export function getPublishCommand(): Command {
     .addOption(gitHashOption())
     .addOption(concurrencyOption())
     .addOption(routesFileOption())
+    .addOption(runtimeSecretsOption())
     .action(publishAction);
 }

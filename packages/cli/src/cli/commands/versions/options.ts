@@ -35,6 +35,13 @@ export function routesFileOption(): Option {
   );
 }
 
+export function runtimeSecretsOption(): Option {
+  return new Option(
+    "--runtime-secrets",
+    "Compile backend functions to fetch their secrets at runtime instead of receiving them as bindings (required on plans with secure secrets)",
+  );
+}
+
 export function concurrencyOption(): Option {
   return new Option("--concurrency <n>", "Parallel file uploads")
     .default(DEFAULT_VERSION_UPLOAD_CONCURRENCY)
