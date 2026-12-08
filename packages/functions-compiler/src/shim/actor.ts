@@ -2,7 +2,7 @@
 // Base class for Actors, injected into every deployed handler bundle.
 
 import { Server, routePartykitRequest, type Connection, type ConnectionContext } from "partyserver";
-import { createClient } from "npm:@base44/sdk@0.8.54";
+import { createClient } from "npm:@base44/sdk"; // build:shim pins package.json's version
 import { TickLoop } from "./tick-loop";
 
 export { routePartykitRequest };

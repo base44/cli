@@ -3,17 +3,34 @@
 // strings so the compiler reads no file of its own and survives being bundled.
 // A build artifact, not committed; `prepare` runs it on install. Re-run after
 // changing a shim, a runtime module or a private data source, or bumping
-// @deno/shim-deno.
+// @deno/shim-deno or @base44/sdk.
 
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-import { build, type BuildOptions } from "esbuild";
+import { build, type BuildOptions, type Plugin } from "esbuild";
 
 import { nodeBuiltinRequirePlugin } from "../src/esbuild/node-builtin-require.js";
 import { RUNTIME_CONTEXT_SPECIFIER } from "../src/esbuild/runtime-context-specifier.js";
 
 const resolve = (rel: string) => fileURLToPath(new URL(rel, import.meta.url));
+
+// The actor shim's SDK version is package.json's pin, so a Dependabot bump of
+// that one line reaches every actor build. A range would float per user build.
+const { devDependencies } = JSON.parse(await readFile(resolve("../package.json"), "utf8"));
+const sdkVersion: string = devDependencies["@base44/sdk"];
+if (!/^\d+\.\d+\.\d+$/.test(sdkVersion)) {
+  throw new Error(`@base44/sdk must be an exact version in package.json, got "${sdkVersion}"`);
+}
+const sdkPinPlugin: Plugin = {
+  name: "base44-sdk-pin",
+  setup(b) {
+    b.onResolve({ filter: /^npm:@base44\/sdk$/ }, () => ({
+      path: `npm:@base44/sdk@${sdkVersion}`,
+      external: true,
+    }));
+  },
+};
 
 /** Built in memory: the only copy is the embedded one. Each build still names
  *  an `outfile` — esbuild writes source paths relative to it into the shim's
@@ -71,10 +88,9 @@ const actorShim = await shim({
   format: "esm",
   target: "es2022",
   platform: "browser",
-  // Any @base44/sdk version stays external — the Deno resolver bundles it at
-  // user-function-bundle time. Version-agnostic so this list never needs a bump;
-  // the actual version is the pin on the shim's own import in src/shim/actor.ts.
-  external: ["cloudflare:workers", "npm:@base44/sdk*"],
+  // The SDK stays external: the Deno resolver bundles it at user-function-bundle time.
+  external: ["cloudflare:workers"],
+  plugins: [sdkPinPlugin],
   treeShaking: true,
   minify: false,
   legalComments: "none",

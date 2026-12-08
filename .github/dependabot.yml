@@ -1,0 +1,14 @@
+version: 2
+updates:
+  # Keeps the SDK the actor shim builds with (packages/functions-compiler) current.
+  # The cooldown matches bunfig.toml's 14-day minimumReleaseAge.
+  - package-ecosystem: bun
+    directory: "/"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    allow:
+      - dependency-name: "@base44/sdk"
+    commit-message:
+      prefix: "chore(functions-compiler)"
