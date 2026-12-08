@@ -9,6 +9,12 @@ import {
 } from "@/core/errors.js";
 import { putPresigned, putPresignedBody } from "@/core/site/upload.js";
 import type { ResolvedAssetsConfig } from "@/core/site/wrangler-config.js";
+import {
+  declaredSourceMap,
+  pairSourceMapUploads,
+  undeclaredSourceMapsWarning,
+  uploadSourceMaps,
+} from "@/core/source-maps/upload.js";
 import type {
   ActorArtifact,
   ArtifactFile,
@@ -18,7 +24,6 @@ import type {
   CreateVersionResponse,
   EnvironmentResponse,
   RoutesArtifact,
-  SourceMapArtifact,
   WorkerModuleArtifact,
 } from "@/core/version/schema.js";
 import {
@@ -111,11 +116,6 @@ function declaredRoutes({
     ...(entityPages ? { entity_pages: entityPages } : {}),
     ...(entityFreePaths ? { entity_free_paths: entityFreePaths } : {}),
   };
-}
-
-/** A map is addressed by the asset it maps, and carries nothing else. */
-function declaredSourceMap({ bundle, size, digest }: SourceMapArtifact) {
-  return { bundle, size, digest };
 }
 
 /** The path the server stages an actor's module at, which the client knows in
@@ -276,29 +276,18 @@ export async function createVersion(
   const actorsAt = declaredFiles.length + artifacts.backendBundles.length;
   const slotCount = actorsAt + artifacts.actors.length;
 
-  // Paired by BUNDLE, which is a map's whole address. A map the server gave no
-  // upload was left out (unmatched, too large, or past the build's allowance)
-  // and gets nothing; one it names that was never declared is its mistake, and
-  // a map is never a reason to refuse a version.
-  const mapsByBundle = new Map(
-    (artifacts.sourceMaps ?? []).map((map) => [map.bundle, map]),
-  );
-  const mapUploads = declared.sourceMapUploads.flatMap((upload) => {
-    const map = mapsByBundle.get(upload.bundle);
-    if (!map) {
-      options.onWarning?.(
-        `The server signed a source map upload for ${upload.bundle}, but no map was declared for it; skipping it.`,
-      );
-      return [];
-    }
-    // Once each: a repeated bundle would PUT the same bytes twice.
-    mapsByBundle.delete(upload.bundle);
-    return [{ upload, map }];
-  });
-
+  // Paired by BUNDLE. This server refuses a declaration with a field it
+  // predates, so one that signed nothing did take the maps, and refused them.
+  const {
+    puts: mapUploads,
+    leftOut,
+    undeclared,
+  } = pairSourceMapUploads(artifacts.sourceMaps, declared.sourceMapUploads);
+  if (undeclared.length > 0) {
+    options.onWarning?.(undeclaredSourceMapsWarning(undeclared));
+  }
   // Said once, as a count: the platform already recorded why each was left
   // out, and without this a later unmapped stack trace has no visible cause.
-  const leftOut = (artifacts.sourceMaps?.length ?? 0) - mapUploads.length;
   if (leftOut > 0) {
     options.onWarning?.(
       `${leftOut} of ${artifacts.sourceMaps?.length} source maps were not accepted (too large, past the build's allowance, or a Worker version's), so their bundles have no map.`,
@@ -341,7 +330,7 @@ export async function createVersion(
     options.progress?.onUpload?.({ uploadedFiles, totalFiles });
   };
 
-  // One queue, so the maps share the assets' concurrency rather than adding to it.
+  const concurrency = options.concurrency ?? DEFAULT_VERSION_UPLOAD_CONCURRENCY;
   const tasks: Array<() => Promise<void>> = [
     ...declared.uploads.map((upload, index) => async () => {
       if (index < declaredFiles.length) {
@@ -359,23 +348,15 @@ export async function createVersion(
       }
       uploaded();
     }),
-    ...mapUploads.map(({ upload, map }) => async () => {
-      try {
-        await putPresigned({ ...upload, path: map.bundle }, map.absolutePath);
-        // Counted only when it landed, so the count does not claim a map
-        // the warning below says is missing.
-        uploaded();
-      } catch (error) {
-        // Not fatal: the platform records a map that never landed as omitted,
-        // and the app it maps is complete without it.
-        options.onWarning?.(
-          `Source map ${map.file} did not upload, so this version has none for ${map.bundle}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-    }),
   ];
-  await pMap(tasks, (task) => task(), {
-    concurrency: options.concurrency ?? DEFAULT_VERSION_UPLOAD_CONCURRENCY,
+  await pMap(tasks, (task) => task(), { concurrency });
+  // After everything the version needs, at the same concurrency, and within a
+  // deadline of their own, so a slow pipe can never cost the publish. A map is
+  // counted only when it landed.
+  await uploadSourceMaps(mapUploads, {
+    concurrency,
+    onWarning: options.onWarning,
+    onUploaded: uploaded,
   });
 
   return parse(

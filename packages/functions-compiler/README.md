@@ -313,6 +313,20 @@ answers `POST /rooms/{room}/requests`, which the public Actor dispatcher forward
 The minting side is apper's `backend/app/user_apps/actors/actor_requests.py`; the
 dispatcher route is `workers/base44-dispatcher/src/actor-routing.ts`.
 
+## Placing an Actor's rooms
+
+Cloudflare creates a room's Durable Object near the first request that reaches it, and
+the room stays there. A backend-relayed call (a method call, the editor preview) comes
+from the backend's region, so a room it opens first lives there. An actor that wants
+its rooms in a chosen region declares `static locationHint(roomId)`, returning one of
+`wnam`, `enam`, `sam`, `weur`, `eeur`, `apac`, `oc`, `afr` or `me`. The generated Worker
+calls it for every request it forwards to a room and passes the result to
+`namespace.get(id, { locationHint })`. Cloudflare uses it only when it creates the room
+(best effort) and ignores it for a room that already exists. Any other return value, or
+a throw, leaves placement to Cloudflare. It runs in the Worker before the room exists,
+so it should be a pure function of `roomId`, such as a region the client put in the
+room name.
+
 ## Workers compatibility for npm clients
 
 Two gaps in workerd break common Node-targeted npm packages, Stagehand among

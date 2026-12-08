@@ -2,7 +2,7 @@
 // Base class for Actors, injected into every deployed handler bundle.
 
 import { Server, routePartykitRequest, type Connection, type ConnectionContext } from "partyserver";
-import { createClient } from "npm:@base44/sdk@0.8.54";
+import { createClient } from "npm:@base44/sdk@0.8.64";
 import { TickLoop } from "./tick-loop";
 
 export { routePartykitRequest };
@@ -450,6 +450,11 @@ export abstract class Actor<Incoming = unknown, Outgoing = unknown> extends Serv
    *  Nothing else is callable. Each is called as `method(args, { identity, request })`;
    *  check `identity` before acting: a client can call any room it can name. */
   static callable?: readonly string[];
+
+  /** The Cloudflare region a new room is created in: `wnam`, `enam`, `sam`, `weur`, `eeur`,
+   *  `apac`, `oc`, `afr` or `me`. Runs before the room exists, so it reads only `roomId`.
+   *  Applies once, when the room is first created; any other value leaves it to Cloudflare. */
+  static locationHint?(roomId: string): string | undefined;
 
   private static readonly NOT_CALLABLE = /^(?:handle[A-Z]|on[A-Z]|_)|^(?:constructor|fetch|alarm|setName|broadcast|schedule|cancelSchedule|getConnections|webSocket[A-Z].*)$/;
   private static readonly CALLER_AUTHORIZATION_HEADER = "X-Base44-Actor-Caller-Authorization";

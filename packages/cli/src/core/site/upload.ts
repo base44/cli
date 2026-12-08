@@ -234,14 +234,27 @@ export async function putPresigned(
   await putPresignedBody(upload, new Uint8Array(await readFile(absolutePath)));
 }
 
-/** {@link putPresigned} for bytes already in memory — a compiled module, which
- * never was a file. */
+/**
+ * {@link putPresigned} for bytes already in memory — a compiled module, which
+ * never was a file.
+ *
+ * `what` names the upload in an error. `signal` and `timeout` let a caller
+ * bound an upload that must never hold the rest of a deploy up (a source map);
+ * the default is an asset's: 120s an attempt, with the shared retries.
+ */
 export async function putPresignedBody(
   upload: PresignedAssetUpload,
   body: Uint8Array,
+  options: { what?: string; signal?: AbortSignal; timeout?: number } = {},
 ): Promise<void> {
+  const {
+    what = "uploading static assets",
+    signal,
+    timeout = 120_000,
+  } = options;
   try {
     await ky.put(upload.url, {
+      signal,
       body,
       headers: {
         // The server signed these exact values into the URL — deriving our own
@@ -252,10 +265,10 @@ export async function putPresignedBody(
           ? { "x-amz-checksum-sha256": upload.checksumSha256 }
           : {}),
       },
-      timeout: 120_000,
+      timeout,
       retry: UPLOAD_RETRY,
     });
   } catch (error) {
-    throw await ApiError.fromHttpError(error, "uploading static assets");
+    throw await ApiError.fromHttpError(error, what);
   }
 }
