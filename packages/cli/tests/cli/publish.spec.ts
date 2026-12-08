@@ -354,6 +354,47 @@ describe.skipIf(process.env.CLI_TEST_RUNNER === "binary")(
       });
     });
 
+    // Both commands that record a version take the mode, and the module that
+    // uploads is the one the declaration describes.
+    for (const command of [["publish"], ["versions", "create"]]) {
+      it(`${command.join(" ")} compiles for runtime secrets with --runtime-secrets`, async () => {
+        t.givenEnv({ BASE44_VERSIONS_API: "1" });
+        await t.givenLoggedInWithProject(fixture("publishable-with-functions"));
+        mockFunctionsApi();
+
+        const result = await t.run(
+          ...command,
+          ...(command[0] === "publish" ? ["--no-build"] : []),
+          "--runtime-secrets",
+        );
+
+        t.expectResult(result).toSucceed();
+        const declared = t.api.versionDeclareRequests[0] as {
+          backend_bundles: {
+            module: { digest: string };
+            wrapper: { secrets: string };
+          }[];
+        };
+        expect(declared.backend_bundles).toMatchObject([
+          {
+            functions: [{ name: "greet" }],
+            wrapper: {
+              secrets: "blob_pull",
+              post_response_telemetry: false,
+              static_egress: "base44.static-egress.request-env.v2",
+            },
+          },
+        ]);
+        const module = t.api.presignedUploadRequests.find(
+          (u) => u.path === BUNDLE,
+        )?.data;
+        expect(module?.toString()).toMatch(/"runtimeSecrets":true/);
+        expect(declared.backend_bundles[0].module.digest).toBe(
+          sha256(module ?? ""),
+        );
+      });
+    }
+
     it("names the build step when a function does not compile, before declaring", async () => {
       t.givenEnv({ BASE44_VERSIONS_API: "1" });
       await t.givenLoggedInWithProject(fixture("publishable-with-functions"));

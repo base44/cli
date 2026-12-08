@@ -8,7 +8,11 @@ import {
   type ShardPolicy,
 } from "@base44/functions-compiler";
 import pMap from "p-map";
-import { DependencyNotFoundError, InvalidInputError } from "@/core/errors.js";
+import {
+  DependencyNotFoundError,
+  InternalError,
+  InvalidInputError,
+} from "@/core/errors.js";
 import { readAllFunctions } from "@/core/resources/function/config.js";
 import type { BackendFunction } from "@/core/resources/function/schema.js";
 import { readTextFile } from "@/core/utils/fs.js";
@@ -26,8 +30,12 @@ const SHARD_POLICY: ShardPolicy = {
   gzipCapBytes: 9_500_000,
 };
 
-/** Both off, the production baseline. Each one changes the emitted bytes. */
-const COMPILE_MODES = { runtimeSecrets: false, postResponseTelemetry: false };
+/**
+ * Off, the production baseline: it changes the emitted bytes, and is the same
+ * for every app. The secrets mode is not fixed — it follows the app's plan, so
+ * the caller states it.
+ */
+const POST_RESPONSE_TELEMETRY = false;
 
 /**
  * The compiler is bundled, but runs on esbuild and @deno/loader — the external
@@ -95,6 +103,14 @@ export function sha256(bytes: Uint8Array): string {
 export async function compileBackendBundles(
   root: string,
   functionsDir: string,
+  options: {
+    /**
+     * Compile each shard to fetch its secrets at runtime (`blob_pull`) rather
+     * than receive them as bindings. A plan with secure secrets requires it,
+     * and the platform refuses a version whose bundles were compiled otherwise.
+     */
+    runtimeSecrets?: boolean;
+  } = {},
 ): Promise<BackendBundleArtifact[]> {
   const functions = await readAllFunctions(functionsDir);
   if (functions.length === 0) {
@@ -115,15 +131,28 @@ export async function compileBackendBundles(
     ]),
   );
 
+  const runtimeSecrets = options.runtimeSecrets ?? false;
   const built = await compileFunctionShards(
     compiled.map(({ input }) => input),
     SHARD_POLICY,
-    COMPILE_MODES,
+    { runtimeSecrets, postResponseTelemetry: POST_RESPONSE_TELEMETRY },
   );
   if (!built.ok) {
     throw new InvalidInputError(
       `Backend functions failed to compile (${built.failures.length} error${built.failures.length === 1 ? "" : "s"}).`,
       { details: built.failures.map(describeFailure) },
+    );
+  }
+  // The wrapper is declared as the compiler reported it, and the platform
+  // places the module in the mode it states — so a shard in any other mode
+  // than the one asked for must never reach a declaration.
+  const secrets = runtimeSecrets ? "blob_pull" : "binding";
+  const astray = built.shards.find(
+    (shard) => shard.wrapper.secrets !== secrets,
+  );
+  if (astray) {
+    throw new InternalError(
+      `Backend functions were compiled for ${secrets} secrets, but a shard came out as ${astray.wrapper.secrets}.`,
     );
   }
 

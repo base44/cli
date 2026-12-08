@@ -288,7 +288,12 @@ export async function collectResources(
  */
 export async function collectArtifacts(
   target: BuildTarget,
-  options: { routesFile?: string; onWarning?: (message: string) => void } = {},
+  options: {
+    routesFile?: string;
+    onWarning?: (message: string) => void;
+    /** The secrets mode the backend functions compile in — see {@link compileBackendBundles}. */
+    runtimeSecrets?: boolean;
+  } = {},
 ): Promise<ArtifactSet> {
   const built = await resolveFullStackBuild(target.root);
   const siteWorker = built ? await describeSiteWorker(built) : null;
@@ -323,6 +328,7 @@ export async function collectArtifacts(
       compileBackendBundles(
         target.root,
         join(target.configDir, target.functionsDir),
+        { runtimeSecrets: options.runtimeSecrets },
       ),
     ),
     actors: await tagStep("build", () =>
