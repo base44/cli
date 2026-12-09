@@ -329,6 +329,32 @@ export class DeploymentExistsError extends UserError {
   }
 }
 
+/**
+ * The app does not have file buckets (the platform's `file_buckets_not_enabled`).
+ * A user error, not a crash: nothing the CLI sent was wrong, the app just
+ * cannot take buckets yet.
+ */
+export class FileBucketsNotEnabledError extends UserError {
+  readonly code = "FILE_BUCKETS_NOT_ENABLED";
+
+  constructor(message?: string, options?: CLIErrorOptions) {
+    super(
+      message
+        ? `File buckets are not enabled for this app: ${message}`
+        : "File buckets are not enabled for this app",
+      {
+        hints: options?.hints ?? [
+          {
+            message:
+              "Remove base44/file-buckets/ or unset BASE44_FILE_BUCKETS to deploy without buckets",
+          },
+        ],
+        cause: options?.cause,
+      },
+    );
+  }
+}
+
 // ============================================================================
 // System Errors
 // ============================================================================

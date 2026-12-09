@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { ApiError, ResourceDeploymentError } from "@/core/errors.js";
 import { setAppVisibility } from "@/core/project/api.js";
 import type { Visibility } from "@/core/project/schema.js";
@@ -17,6 +17,11 @@ import {
 } from "@/core/resources/connector/index.js";
 import { entityResource } from "@/core/resources/entity/index.js";
 import {
+  FILE_BUCKETS_DIR,
+  pushFileBuckets,
+  type SyncFileBucketsResult,
+} from "@/core/resources/file-bucket/index.js";
+import {
   deployFunctionsSequentially,
   type SingleFunctionDeployResult,
 } from "@/core/resources/function/deploy.js";
@@ -27,6 +32,7 @@ import {
   publishDeployment,
   workerBuildNeedsGitHashError,
 } from "@/core/site/index.js";
+import { fileBucketsEnabled } from "@/core/version/gate.js";
 
 /**
  * Checks if there are any resources to deploy in the project.
@@ -46,6 +52,7 @@ export async function hasResourcesToDeploy(
     agentSkills,
     connectors,
     authConfig,
+    fileBuckets,
   } = projectData;
   // A full-stack build brings its own assets directory, so it is a site to
   // deploy even with no site.outputDirectory configured.
@@ -60,6 +67,7 @@ export async function hasResourcesToDeploy(
   const hasConnectors = connectors.length > 0;
   const hasAuthConfig = authConfig.length > 0;
   const hasVisibility = Boolean(project.visibility);
+  const hasFileBuckets = fileBucketsEnabled() && fileBuckets.length > 0;
 
   return (
     hasEntities ||
@@ -69,6 +77,7 @@ export async function hasResourcesToDeploy(
     hasAgentSkills ||
     hasConnectors ||
     hasAuthConfig ||
+    hasFileBuckets ||
     hasVisibility ||
     hasSite
   );
@@ -86,6 +95,10 @@ interface DeployAllResult {
    * Results of connector push, including any that need OAuth.
    */
   connectorResults?: ConnectorSyncResult[];
+  /**
+   * What the file-bucket sync did; absent when `BASE44_FILE_BUCKETS` is off.
+   */
+  fileBucketResult?: SyncFileBucketsResult;
 }
 
 interface DeployAllOptions {
@@ -121,6 +134,7 @@ export async function deployAll(
     agentSkills,
     connectors,
     authConfig,
+    fileBuckets,
   } = projectData;
 
   // Before anything ships: a worker build cannot go without its commit.
@@ -172,10 +186,21 @@ export async function deployAll(
   await agentSkillResource.push(agentSkills);
   await agentResource.push(agents);
   await authConfigResource.push(authConfig);
+  // Behind its gate: with it off no bucket request is sent at all.
+  const fileBucketResult = fileBucketsEnabled()
+    ? await pushFileBuckets(
+        fileBuckets,
+        join(dirname(project.configPath), FILE_BUCKETS_DIR),
+      )
+    : undefined;
   const { results: connectorResults } = await pushConnectors(connectors);
 
   const appUrl = await deployProjectSite(project, options);
-  return appUrl ? { appUrl, connectorResults } : { connectorResults };
+  return {
+    ...(appUrl ? { appUrl } : {}),
+    connectorResults,
+    ...(fileBucketResult ? { fileBucketResult } : {}),
+  };
 }
 
 /**

@@ -26,6 +26,7 @@ import type {
   ConnectorSyncResult,
   StripeSyncResult,
 } from "@/core/resources/connector/index.js";
+import { fileBucketsEnabled } from "@/core/version/gate.js";
 
 interface DeployOptions {
   yes?: boolean;
@@ -46,10 +47,11 @@ export async function deployAction(
 
   const projectData = await readProjectConfig(options.projectRoot);
 
-  // Read (and so checked for shape), but the platform has no endpoint that
-  // takes them outside a version, so saying nothing would read as deployed.
+  // Read (and so checked for shape) either way. With the gate off they are
+  // not pushed, and saying nothing would read as deployed.
+  const pushesFileBuckets = fileBucketsEnabled();
   const bucketCount = projectData.fileBuckets.length;
-  if (bucketCount > 0) {
+  if (bucketCount > 0 && !pushesFileBuckets) {
     log.warn(
       `Skipping ${bucketCount} file ${bucketCount === 1 ? "bucket" : "buckets"}: \`base44 deploy\` cannot push file buckets yet`,
     );
@@ -100,6 +102,11 @@ export async function deployAction(
   }
   if (authConfig.length > 0) {
     summaryLines.push("  - Auth config");
+  }
+  if (pushesFileBuckets && bucketCount > 0) {
+    summaryLines.push(
+      `  - ${bucketCount} file ${bucketCount === 1 ? "bucket" : "buckets"}`,
+    );
   }
   if (project.visibility) {
     summaryLines.push(`  - Visibility: ${project.visibility}`);
@@ -165,6 +172,25 @@ export async function deployAction(
       formatDeployResult(result, log);
     },
   });
+
+  const buckets = result.fileBucketResult;
+  if (buckets) {
+    const synced = [
+      ...buckets.created.map((name) => `${name} (created)`),
+      ...buckets.updated.map((name) => `${name} (updated)`),
+    ];
+    if (synced.length > 0) {
+      log.success(`File buckets saved: ${synced.join(", ")}`);
+    }
+    if (buckets.deleted.length > 0) {
+      log.warn(
+        `File buckets deleted: ${buckets.deleted.join(", ")} (their stored files stay, under the closed default)`,
+      );
+    }
+    if (synced.length === 0 && buckets.deleted.length === 0) {
+      log.info("File buckets are already up to date");
+    }
+  }
 
   // Handle connector-specific post-deploy flows
   const connectorResults = result.connectorResults ?? [];
