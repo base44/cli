@@ -137,7 +137,7 @@ A file bucket is a named group of private files with access rules, declared in `
 - **Blank files.** A blank file is skipped, not refused. On the platform it means "no bucket by this name".
 - **Raw text.** Each `FileBucket` carries `raw`, the file as written. The versions lane sends that text and not the parsed value, through the same `readFileBucketSources`.
 - **Where they are read.** `readProjectConfig` reads them into `ProjectData.fileBuckets`. Plugins contribute none.
-- **`base44 deploy`** warns that it skips them and pushes nothing. There is no `pull` either. Both need a platform endpoint first, such as `GET`/`PUT`/`DELETE /api/apps/{app_id}/file-buckets[/{name}]`, mirrored like `agent-skills`.
+- **`base44 deploy`** warns that it skips them and pushes nothing. There is no `pull` either. Both need a platform endpoint first, such as `GET`/`PUT`/`DELETE /api/apps/{app_id}/storage/buckets[/{name}]`, mirrored like `agent-skills`.
 - **`base44 dev`** applies no bucket rules. The upload routes accept the platform's coming `bucket` and `data` fields and drop them (a file in a bucket has no folder); the first upload that names a bucket logs one warning.
 
 ## Workflow Module (Read-Only, Not a Resource)
