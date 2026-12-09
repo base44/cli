@@ -6,7 +6,7 @@ import { fixture, setupCLITests } from "./testkit/index.js";
 
 /**
  * The contract (base44-dev/apper#49240): `GET/PUT/DELETE
- * /api/apps/{app_id}/file-buckets[/{name}]`, file text sent and received as
+ * /api/apps/{app_id}/storage/buckets[/{name}]`, file text sent and received as
  * written, errors as `{"error": {"code", "message", "details"}}`.
  */
 describe("file buckets: deploy, push and pull", () => {
@@ -42,7 +42,7 @@ describe("file buckets: deploy, push and pull", () => {
     } = {},
   ): Captured[] {
     const captured: Captured[] = [];
-    const base = `/api/apps/${t.api.appId}/file-buckets`;
+    const base = `/api/apps/${t.api.appId}/storage/buckets`;
     const record = (req: express.Request) =>
       captured.push({
         method: req.method,
@@ -70,7 +70,7 @@ describe("file buckets: deploy, push and pull", () => {
     });
     t.api.mockRoute("DELETE", `${base}/:name`, (req, res) => {
       record(req);
-      res.status(204).end();
+      res.status(200).json({ name: req.params.name, deleted: true });
     });
     return captured;
   }
@@ -103,7 +103,7 @@ describe("file buckets: deploy, push and pull", () => {
       expect(puts).toEqual([
         {
           method: "PUT",
-          path: `/api/apps/${t.api.appId}/file-buckets/Contracts`,
+          path: `/api/apps/${t.api.appId}/storage/buckets/Contracts`,
           query: {},
           body: { content: await contractsSource() },
         },
@@ -130,7 +130,7 @@ describe("file buckets: deploy, push and pull", () => {
       expect(captured.filter((r) => r.method === "PUT")).toEqual([]);
       expect(
         captured.filter((r) => r.method === "DELETE").map((r) => r.path),
-      ).toEqual([`/api/apps/${t.api.appId}/file-buckets/Retired`]);
+      ).toEqual([`/api/apps/${t.api.appId}/storage/buckets/Retired`]);
     });
 
     it("never deletes remote buckets when the project has no file-buckets folder", async () => {
@@ -335,7 +335,7 @@ describe("file buckets: deploy, push and pull", () => {
       await t.givenLoggedInWithProject(fixture("with-file-buckets"));
       t.api.mockRoute(
         "GET",
-        `/api/apps/${t.api.appId}/file-buckets`,
+        `/api/apps/${t.api.appId}/storage/buckets`,
         (_req, res) => {
           res
             .status(403)

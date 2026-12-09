@@ -35,7 +35,7 @@ export interface FileBucket {
   raw: string;
 }
 
-// ─── Platform API (`/api/apps/{app_id}/file-buckets`) ─────────────────────
+// ─── Platform API (`/api/apps/{app_id}/storage/buckets`) ──────────────────
 
 /**
  * The platform's rule for a bucket name, and the path segment it is sent as.
@@ -61,7 +61,7 @@ export const ListFileBucketsResponseSchema = z
     nextCursor: data.next_cursor,
   }));
 
-/** The error envelope on every non-2xx from the file-buckets endpoints. */
+/** The error envelope on every non-2xx from the storage/buckets endpoints. */
 export const FileBucketErrorBodySchema = z.object({
   error: z.object({
     code: z.string(),

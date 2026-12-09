@@ -31,7 +31,7 @@ const LIST_PAGE_SIZE = 100;
 const RETRY: RetryOptions = { limit: 3, maxRetryAfter: 60_000 };
 
 /**
- * The CLI's error for a failed file-buckets request. The endpoints answer
+ * The CLI's error for a failed file bucket request. The endpoints answer
  * `{"error": {"code", "message", "details"}}`, which the shared formatter does
  * not read, so the platform's own message is put back in front here:
  *
@@ -76,7 +76,7 @@ async function toFileBucketError(
 }
 
 function bucketPath(name: string): string {
-  return `file-buckets/${encodeURIComponent(name)}`;
+  return `storage/buckets/${encodeURIComponent(name)}`;
 }
 
 /**
@@ -100,7 +100,7 @@ export async function listFileBuckets(): Promise<RemoteFileBucket[]> {
 
     let response: KyResponse;
     try {
-      response = await appClient.get("file-buckets", {
+      response = await appClient.get("storage/buckets", {
         searchParams,
         retry: RETRY,
       });
