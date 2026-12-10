@@ -59,17 +59,44 @@ const base44 = createClient({
 
 (globalThis as any).base44 = base44;
 
+// The script, or an older SDK's socket logging, can print an SDK error or URL whole, and both hold these tokens.
+const tokens = [accessToken, serviceToken].filter((token) => token !== undefined);
+const colors = !Deno.noColor && Deno.stderr.isTerminal();
+function mask(text: string): string {
+  for (const token of tokens) {
+    text = text.replaceAll(token, "[REDACTED]");
+  }
+  return text;
+}
+for (const level of ["log", "info", "debug", "warn", "error"] as const) {
+  const print = console[level].bind(console);
+  // Objects become masked text; other values pass through, so format strings such as `%d` still work.
+  console[level] = (...args: unknown[]) =>
+    print(
+      ...args.map((arg) =>
+        typeof arg === "object" || typeof arg === "function" || typeof arg === "string"
+          ? mask(typeof arg === "string" ? arg : Deno.inspect(arg, { colors }))
+          : arg,
+      ),
+    );
+}
+
+// Deno prints an uncaught error from a timer or a floating promise itself, past the masking above.
+globalThis.addEventListener("unhandledrejection", (event) => {
+  event.preventDefault();
+  console.error("Uncaught (in promise)", event.reason);
+  Deno.exit(1);
+});
+globalThis.addEventListener("error", (event) => {
+  event.preventDefault();
+  console.error("Uncaught", event.error);
+  Deno.exit(1);
+});
+
 try {
   await import(scriptPath);
 } catch (error) {
-  // The whole error, minus the tokens this wrapper injected: an SDK error's request config can hold them.
-  let printed = Deno.inspect(error);
-  for (const token of [accessToken, serviceToken]) {
-    if (token) {
-      printed = printed.replaceAll(token, "[REDACTED]");
-    }
-  }
-  console.error("Failed to execute script:", printed);
+  console.error("Failed to execute script:", error);
   Deno.exit(1);
 } finally {
   // Clean up the SDK client (clears analytics heartbeat interval,
