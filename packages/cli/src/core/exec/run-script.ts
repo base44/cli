@@ -9,6 +9,7 @@ import {
   EXEC_ENV_VARS,
   PRIVILEGED_ENV_VAR,
 } from "@/core/exec/env-target.js";
+import { createSecretMask } from "@/core/exec/mask-output.js";
 import { getAppUserToken, getSiteUrl } from "@/core/project/api.js";
 import { verifyDenoInstalled } from "@/core/utils/index.js";
 
@@ -139,9 +140,15 @@ export async function runScript(
             ...(privileged ? { BASE44_PRIVILEGED: "true" } : {}),
             ...(dataEnv ? { BASE44_DATA_ENV: dataEnv } : {}),
           },
-          stdio: "inherit",
+          stdio: ["inherit", "pipe", "pipe"],
         },
       );
+
+      // A printed SDK error, socket URL or debug log carries these tokens, so
+      // everything the script writes is masked.
+      const secrets = [appUserToken, serviceToken ?? ""];
+      child.stdout.pipe(createSecretMask(secrets)).pipe(process.stdout);
+      child.stderr.pipe(createSecretMask(secrets)).pipe(process.stderr);
 
       child.on("close", (code) => {
         resolvePromise(code ?? 1);

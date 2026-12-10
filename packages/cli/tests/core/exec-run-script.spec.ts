@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../src/core/errors.js";
 import { runScript } from "../../src/core/exec/run-script.js";
@@ -57,7 +58,10 @@ describe("runScript", () => {
         readFileSync(configPath, "utf-8"),
       );
       wrapperContents = readFileSync(args[args.length - 1], "utf-8");
-      const child = new EventEmitter();
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+      });
       queueMicrotask(() => child.emit("close", 0));
       return child;
     });

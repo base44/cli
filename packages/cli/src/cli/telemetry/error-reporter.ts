@@ -159,11 +159,18 @@ export class ErrorReporter {
   registerProcessErrorHandlers(): void {
     const handleError = (error: Error): void => {
       this.captureException(error);
-      // Stacks only, cause by cause: an ApiError's cause is the HTTP error, whose request holds the Authorization header.
+      // Stacks only, cause by cause: an ApiError's cause is the HTTP error,
+      // whose request holds the Authorization header.
+      const printed = new Set<unknown>();
       let current: unknown = error;
-      while (current instanceof Error) {
-        console.error(current.stack ?? String(current));
-        current = current.cause;
+      while (current !== undefined && !printed.has(current)) {
+        printed.add(current);
+        console.error(
+          current instanceof Error
+            ? (current.stack ?? String(current))
+            : String(current),
+        );
+        current = current instanceof Error ? current.cause : undefined;
       }
       process.exitCode = 1;
     };
