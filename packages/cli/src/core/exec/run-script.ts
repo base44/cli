@@ -77,18 +77,21 @@ function forwardMasked(
   source: Readable,
   destination: Writable,
   secrets: string[],
+  onError: (error: Error) => void,
 ): void {
   const masked = source.pipe(createSecretMask(secrets));
   masked.pipe(destination);
-  // A reader that closes early (`| head`) must not block the script on a full
-  // pipe: drop the rest of its output instead.
-  destination.once("error", (error: NodeJS.ErrnoException) => {
-    if (error.code !== "EPIPE") {
-      throw error;
-    }
+  // A closed reader (`| head`) or a full disk must not block the script on a
+  // full pipe: drop the rest of its output instead.
+  const stop = (error: NodeJS.ErrnoException) => {
     masked.unpipe(destination);
     masked.resume();
-  });
+    if (error.code !== "EPIPE") {
+      onError(error);
+    }
+  };
+  destination.once("error", stop);
+  masked.once("end", () => destination.off("error", stop));
 }
 
 interface RunScriptResult {
@@ -133,6 +136,7 @@ export async function runScript(
   const configPath = join(configDir.path, "deno.json");
   writeFileSync(configPath, JSON.stringify(DENO_CONFIG), "utf-8");
 
+  let outputError: Error | undefined;
   try {
     const exitCode = await new Promise<number>((resolvePromise) => {
       const child = spawn(
@@ -164,16 +168,29 @@ export async function runScript(
       );
 
       // A printed SDK error, socket URL or debug log carries these tokens, so
-      // everything the script writes is masked.
-      const secrets = [appUserToken, serviceToken ?? ""];
-      forwardMasked(child.stdout, process.stdout, secrets);
-      forwardMasked(child.stderr, process.stderr, secrets);
+      // everything the script writes is masked. The script also inherits the
+      // CLI's own credentials when they come from the environment.
+      const secrets = [
+        appUserToken,
+        serviceToken,
+        process.env.BASE44_ACCESS_TOKEN,
+        process.env.BASE44_REFRESH_TOKEN,
+        process.env.BASE44_API_KEY,
+      ].filter((secret) => secret !== undefined);
+      const onOutputError = (error: Error) => {
+        outputError ??= error;
+      };
+      forwardMasked(child.stdout, process.stdout, secrets, onOutputError);
+      forwardMasked(child.stderr, process.stderr, secrets, onOutputError);
 
       child.on("close", (code) => {
         resolvePromise(code ?? 1);
       });
     });
 
+    if (outputError) {
+      throw outputError;
+    }
     return { exitCode };
   } finally {
     for (const cleanup of cleanupFns) {

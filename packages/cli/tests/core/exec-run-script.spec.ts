@@ -62,6 +62,8 @@ describe("runScript", () => {
         stdout: new PassThrough(),
         stderr: new PassThrough(),
       });
+      child.stdout.end();
+      child.stderr.end();
       queueMicrotask(() => child.emit("close", 0));
       return child;
     });

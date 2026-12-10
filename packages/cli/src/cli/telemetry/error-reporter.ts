@@ -168,7 +168,9 @@ export class ErrorReporter {
         console.error(
           current instanceof Error
             ? current.stack || String(current)
-            : String(current),
+            : typeof current === "object" && current !== null
+              ? Object.prototype.toString.call(current)
+              : String(current),
         );
         current = current instanceof Error ? current.cause : undefined;
       } while (current !== undefined && !printed.has(current));
