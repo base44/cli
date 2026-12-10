@@ -200,16 +200,17 @@ describe("runScript", () => {
         code: "console.log(1)",
         serviceToken: "service-token",
       });
+
+      // Read before mockRestore, which clears the recorded calls.
+      const written = write.mock.calls
+        .map(([chunk]) => chunk.toString())
+        .join("");
+      expect(written).toBe(
+        "Authorization: 'Bearer [REDACTED]', service: '[REDACTED]'\n",
+      );
     } finally {
       write.mockRestore();
     }
-    const written = write.mock.calls
-      .map(([chunk]) => chunk.toString())
-      .join("");
-
-    expect(written).toBe(
-      "Authorization: 'Bearer [REDACTED]', service: '[REDACTED]'\n",
-    );
   });
 
   it("pins the SDK import to the given version", async () => {
