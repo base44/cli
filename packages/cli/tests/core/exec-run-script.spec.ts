@@ -188,15 +188,18 @@ describe("runScript", () => {
       return child;
     });
 
-    await runScript({
-      appId: "app-1",
-      code: "console.log(1)",
-      serviceToken: "service-token",
-    });
+    try {
+      await runScript({
+        appId: "app-1",
+        code: "console.log(1)",
+        serviceToken: "service-token",
+      });
+    } finally {
+      write.mockRestore();
+    }
     const written = write.mock.calls
       .map(([chunk]) => chunk.toString())
       .join("");
-    write.mockRestore();
 
     expect(written).toBe(
       "Authorization: 'Bearer [REDACTED]', service: '[REDACTED]'\n",

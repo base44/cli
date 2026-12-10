@@ -6,9 +6,9 @@ const REDACTED = "[REDACTED]";
  * A stream that replaces each secret with `[REDACTED]`, including a secret
  * split across chunks.
  *
- * Only the end of a chunk that could start a secret is held back, so a prompt
- * without a trailing newline still shows at once. Text is handled as latin1,
- * one character per byte, so output in any encoding passes through unchanged.
+ * Only the end of a chunk that could start a secret is held back, until the
+ * next chunk or the end of the stream. Text is handled as latin1, one
+ * character per byte, so output in any encoding passes through unchanged.
  */
 export function createSecretMask(secrets: string[]): Transform {
   const values = secrets.filter((secret) => secret.length > 0);
