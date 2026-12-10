@@ -35,6 +35,34 @@ describe("media in dev", () => {
     expect(await fileRes.text()).toBe("hello world");
   });
 
+  it("accepts the bucket and data upload fields and stores the file as without them", async () => {
+    // The platform's upload is gaining these; locally they are dropped and no
+    // bucket rules are applied.
+    const file = new File(["in a bucket"], "contract.txt", {
+      type: "text/plain",
+    });
+    // Not in the SDK's types yet, which a variable (not a literal) sidesteps.
+    const bucketFields = {
+      file,
+      bucket: "Contracts",
+      data: { client: "acme" },
+    };
+    const { file_uri } =
+      await base44.integrations.Core.UploadPrivateFile(bucketFields);
+    expect(file_uri).toMatch(/\.txt$/);
+
+    const { signed_url } = await base44.integrations.Core.CreateFileSignedUrl({
+      file_uri,
+    });
+    const fileRes = await fetch(signed_url);
+    expect(fileRes.status).toBe(200);
+    expect(await fileRes.text()).toBe("in a bucket");
+
+    const { file_url } =
+      await base44.integrations.Core.UploadFile(bucketFields);
+    expect(file_url).toMatch(/\/media\/.+\.txt$/);
+  });
+
   it("should upload secret file and serve it with token", async () => {
     const file = new File(["secret content"], "secret.txt", {
       type: "text/plain",

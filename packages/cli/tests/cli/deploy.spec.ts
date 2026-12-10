@@ -91,6 +91,18 @@ describe("deploy command (unified)", () => {
     t.expectResult(result).toContain("No resources found to deploy");
   });
 
+  it("says it skips file buckets, which it cannot push", async () => {
+    await t.givenLoggedInWithProject(fixture("with-file-buckets"));
+
+    const result = await t.run("deploy", "-y");
+
+    t.expectResult(result).toSucceed();
+    t.expectResult(result).toContain(
+      "Skipping 1 file bucket: `base44 deploy` cannot push file buckets yet",
+    );
+    t.expectResult(result).toContain("No resources found to deploy");
+  });
+
   it("fails when not in a project directory", async () => {
     await t.givenLoggedIn({ email: "test@example.com", name: "Test User" });
 
