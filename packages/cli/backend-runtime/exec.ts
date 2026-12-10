@@ -62,11 +62,14 @@ const base44 = createClient({
 try {
   await import(scriptPath);
 } catch (error) {
-  // The stack only: printing the whole object shows an SDK error's request config, Authorization header included.
-  console.error(
-    "Failed to execute script:",
-    error instanceof Error ? error.stack : error,
-  );
+  // The whole error, minus the tokens this wrapper injected: an SDK error's request config can hold them.
+  let printed = Deno.inspect(error);
+  for (const token of [accessToken, serviceToken]) {
+    if (token) {
+      printed = printed.replaceAll(token, "[REDACTED]");
+    }
+  }
+  console.error("Failed to execute script:", printed);
   Deno.exit(1);
 } finally {
   // Clean up the SDK client (clears analytics heartbeat interval,
