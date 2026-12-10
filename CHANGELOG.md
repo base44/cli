@@ -35,6 +35,7 @@
 
 ### Fixed
 
+- `base44 exec` no longer prints your access token when a script fails on an SDK call. It printed the whole error, which held the SDK's request config with its `Authorization` header; it now prints the error's stack. A CLI crash outside a command prints only the stack too, for the same reason.
 - `base44 exec` runs on an app that was never published instead of failing with "Error fetching site URL: App not found". The published-URL lookup answers only for live apps, so an unpublished app's script now runs against its preview URL, where its data and backend functions already serve the app's editors.
 - `base44 site open` on an app that was never published says so ("This app has not been published yet, so it has no site URL") and points at publishing, instead of the URL lookup's "App not found", which reads as a wrong app id.
 - Agent files accept server route tools (`{ "tool_name", "route_path", "method", "description" }`), the tool type that lets an in-app agent call one of a full-stack app's own server routes. `base44 agents pull` wrote them, but every later command that reads the project — `agents push`, `deploy`, and most others — refused the file at `tool_configs[N]`. `method` defaults to `post` and `description` to `agent server route`, as on the server.

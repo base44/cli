@@ -159,7 +159,8 @@ export class ErrorReporter {
   registerProcessErrorHandlers(): void {
     const handleError = (error: Error): void => {
       this.captureException(error);
-      console.error(error);
+      // The stack only: an ApiError's cause is the HTTP error, whose request still holds the Authorization header.
+      console.error(error.stack ?? error.message);
       process.exitCode = 1;
     };
 

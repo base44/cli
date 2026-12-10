@@ -62,7 +62,11 @@ const base44 = createClient({
 try {
   await import(scriptPath);
 } catch (error) {
-  console.error("Failed to execute script:", error);
+  // The stack only: printing the whole object shows an SDK error's request config, Authorization header included.
+  console.error(
+    "Failed to execute script:",
+    error instanceof Error ? error.stack : error,
+  );
   Deno.exit(1);
 } finally {
   // Clean up the SDK client (clears analytics heartbeat interval,
