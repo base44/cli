@@ -36,19 +36,19 @@ describe("createSecretMask", () => {
     expect(early).toBe("Continue? [y/N] ");
   });
 
-  it("keeps a character whose bytes span two chunks", async () => {
-    const bytes = Buffer.from("café ✓\n");
+  it.each([
+    ["a character split across chunks", Buffer.from("café ✓\n")],
+    ["bytes that are not UTF-8", Buffer.from([0x00, 0x80, 0xff, 0xc3, 0x0a])],
+  ])("passes %s through unchanged", async (_name, bytes) => {
     const mask = createSecretMask([TOKEN]);
-    let output = "";
-    mask.on("data", (data: Buffer) => {
-      output += data.toString();
-    });
+    const output: Buffer[] = [];
+    mask.on("data", (data: Buffer) => output.push(data));
     const done = new Promise((resolve) => mask.on("end", resolve));
     mask.write(bytes.subarray(0, 4));
     mask.write(bytes.subarray(4));
     mask.end();
     await done;
 
-    expect(output).toBe("café ✓\n");
+    expect(Buffer.concat(output)).toEqual(bytes);
   });
 });

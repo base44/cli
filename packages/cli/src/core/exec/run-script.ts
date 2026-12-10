@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Readable, Writable } from "node:stream";
 import { dir, file } from "tmp-promise";
 import { getExecWrapperPath } from "@/core/assets.js";
 import { ApiError } from "@/core/errors.js";
@@ -70,6 +71,24 @@ async function resolveAppBaseUrl(appId: string) {
     }
     throw error;
   }
+}
+
+function forwardMasked(
+  source: Readable,
+  destination: Writable,
+  secrets: string[],
+): void {
+  const masked = source.pipe(createSecretMask(secrets));
+  masked.pipe(destination);
+  // A reader that closes early (`| head`) must not block the script on a full
+  // pipe: drop the rest of its output instead.
+  destination.once("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") {
+      throw error;
+    }
+    masked.unpipe(destination);
+    masked.resume();
+  });
 }
 
 interface RunScriptResult {
@@ -147,8 +166,8 @@ export async function runScript(
       // A printed SDK error, socket URL or debug log carries these tokens, so
       // everything the script writes is masked.
       const secrets = [appUserToken, serviceToken ?? ""];
-      child.stdout.pipe(createSecretMask(secrets)).pipe(process.stdout);
-      child.stderr.pipe(createSecretMask(secrets)).pipe(process.stderr);
+      forwardMasked(child.stdout, process.stdout, secrets);
+      forwardMasked(child.stderr, process.stderr, secrets);
 
       child.on("close", (code) => {
         resolvePromise(code ?? 1);

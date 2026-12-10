@@ -169,6 +169,38 @@ describe("runScript", () => {
     ]);
   });
 
+  it("masks the app-user and service tokens in the script's output", async () => {
+    const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    spawnMock.mockImplementationOnce(() => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+      });
+      child.stdout.end(
+        "Authorization: 'Bearer remote-token', service: 'service-token'\n",
+      );
+      child.stdout.on("end", () =>
+        queueMicrotask(() => child.emit("close", 0)),
+      );
+      child.stderr.end();
+      return child;
+    });
+
+    await runScript({
+      appId: "app-1",
+      code: "console.log(1)",
+      serviceToken: "service-token",
+    });
+    const written = write.mock.calls
+      .map(([chunk]) => chunk.toString())
+      .join("");
+    write.mockRestore();
+
+    expect(written).toBe(
+      "Authorization: 'Bearer [REDACTED]', service: '[REDACTED]'\n",
+    );
+  });
+
   it("pins the SDK import to the given version", async () => {
     await runScript({
       appId: "app-1",

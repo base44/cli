@@ -163,15 +163,15 @@ export class ErrorReporter {
       // whose request holds the Authorization header.
       const printed = new Set<unknown>();
       let current: unknown = error;
-      while (current !== undefined && !printed.has(current)) {
+      do {
         printed.add(current);
         console.error(
           current instanceof Error
-            ? (current.stack ?? String(current))
+            ? current.stack || String(current)
             : String(current),
         );
         current = current instanceof Error ? current.cause : undefined;
-      }
+      } while (current !== undefined && !printed.has(current));
       process.exitCode = 1;
     };
 

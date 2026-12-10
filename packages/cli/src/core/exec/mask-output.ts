@@ -1,5 +1,4 @@
 import { Transform } from "node:stream";
-import { StringDecoder } from "node:string_decoder";
 
 const REDACTED = "[REDACTED]";
 
@@ -8,11 +7,11 @@ const REDACTED = "[REDACTED]";
  * split across chunks.
  *
  * Only the end of a chunk that could start a secret is held back, so a prompt
- * without a trailing newline still shows at once.
+ * without a trailing newline still shows at once. Text is handled as latin1,
+ * one character per byte, so output in any encoding passes through unchanged.
  */
 export function createSecretMask(secrets: string[]): Transform {
   const values = secrets.filter((secret) => secret.length > 0);
-  const decoder = new StringDecoder("utf8");
   let pending = "";
   const mask = (text: string) =>
     values.reduce(
@@ -21,13 +20,13 @@ export function createSecretMask(secrets: string[]): Transform {
     );
   return new Transform({
     transform(chunk: Buffer, _encoding, callback) {
-      const text = mask(pending + decoder.write(chunk));
+      const text = mask(pending + chunk.toString("latin1"));
       const held = heldLength(text, values);
       pending = text.slice(text.length - held);
-      callback(null, text.slice(0, text.length - held));
+      callback(null, Buffer.from(text.slice(0, text.length - held), "latin1"));
     },
     flush(callback) {
-      callback(null, mask(pending + decoder.end()));
+      callback(null, Buffer.from(mask(pending), "latin1"));
     },
   });
 }
