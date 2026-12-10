@@ -86,7 +86,8 @@ function forwardMasked(
   const stop = (error: NodeJS.ErrnoException) => {
     masked.unpipe(destination);
     masked.resume();
-    if (error.code !== "EPIPE") {
+    // Windows can report a closed reader as EOF.
+    if (error.code !== "EPIPE" && error.code !== "EOF") {
       onError(error);
     }
   };
@@ -176,7 +177,9 @@ export async function runScript(
         process.env.BASE44_ACCESS_TOKEN,
         process.env.BASE44_REFRESH_TOKEN,
         process.env.BASE44_API_KEY,
-      ].filter((secret) => secret !== undefined);
+      ]
+        .map((secret) => secret?.trim())
+        .filter((secret): secret is string => Boolean(secret));
       const onOutputError = (error: Error) => {
         outputError ??= error;
       };
