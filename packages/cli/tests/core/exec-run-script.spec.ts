@@ -172,7 +172,13 @@ describe("runScript", () => {
   });
 
   it("masks the app-user and service tokens in the script's output", async () => {
-    const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    // runScript waits for the write callbacks before it returns.
+    const write = vi
+      .spyOn(process.stdout, "write")
+      .mockImplementation((_chunk, encoding?, callback?) => {
+        (typeof encoding === "function" ? encoding : callback)?.();
+        return true;
+      });
     spawnMock.mockImplementationOnce(() => {
       const child = Object.assign(new EventEmitter(), {
         stdout: new PassThrough(),

@@ -78,12 +78,17 @@ function forwardMasked(
   destination: Writable,
   secrets: string[],
   onError: (error: Error) => void,
-): void {
+): Promise<void> {
   const masked = source.pipe(createSecretMask(secrets));
   masked.pipe(destination);
   // A closed reader (`| head`) or a full disk must not block the script on a
   // full pipe: drop the rest of its output instead.
+  let stopped = false;
   const stop = (error: NodeJS.ErrnoException) => {
+    if (stopped) {
+      return;
+    }
+    stopped = true;
     masked.unpipe(destination);
     masked.resume();
     // Windows can report a closed reader as EOF.
@@ -91,8 +96,22 @@ function forwardMasked(
       onError(error);
     }
   };
-  destination.once("error", stop);
-  masked.once("end", () => destination.off("error", stop));
+  destination.on("error", stop);
+  return new Promise((resolve) => {
+    masked.once("end", () => {
+      const done = () => {
+        destination.off("error", stop);
+        resolve();
+      };
+      // Queued pipe writes can still fail after the last chunk, so the
+      // listener stays until they are done.
+      if (stopped) {
+        done();
+      } else {
+        destination.write("", () => setImmediate(done));
+      }
+    });
+  });
 }
 
 interface RunScriptResult {
@@ -183,11 +202,14 @@ export async function runScript(
       const onOutputError = (error: Error) => {
         outputError ??= error;
       };
-      forwardMasked(child.stdout, process.stdout, secrets, onOutputError);
-      forwardMasked(child.stderr, process.stderr, secrets, onOutputError);
+      // The CLI's own output must not land inside the script's.
+      const flushed = Promise.all([
+        forwardMasked(child.stdout, process.stdout, secrets, onOutputError),
+        forwardMasked(child.stderr, process.stderr, secrets, onOutputError),
+      ]);
 
       child.on("close", (code) => {
-        resolvePromise(code ?? 1);
+        void flushed.then(() => resolvePromise(code ?? 1));
       });
     });
 
