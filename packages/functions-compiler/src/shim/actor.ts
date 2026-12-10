@@ -7,6 +7,19 @@ import { TickLoop } from "./tick-loop";
 
 export { routePartykitRequest };
 
+// Same method-name test as the SDK's actor refs (NOT_METHODS in its actors module).
+const ACTOR_REF_NOT_METHODS = new Set(["then", "catch", "finally", "toJSON", "asymmetricMatch", "nodeType", "constructor"]);
+
+function isActorMethodName(ref: object, key: PropertyKey): key is string {
+  return (
+    typeof key === "string" &&
+    !(key in ref) &&
+    !ACTOR_REF_NOT_METHODS.has(key) &&
+    !key.startsWith("$$") &&
+    !key.startsWith("@@")
+  );
+}
+
 export type ActorConnectionIdentity =
   | Readonly<{ type: "authenticated"; userId: string }>
   | Readonly<{ type: "anonymous"; anonymousId: string }>;
@@ -197,13 +210,28 @@ export abstract class Actor<Incoming = unknown, Outgoing = unknown> extends Serv
         if (typeof prop === "symbol" || prop === "then") return undefined;
         return self._b44ServiceRolePath([...path, prop]);
       },
-      async apply(_target, _thisArg, args) {
-        const serviceClient = await self._b44ServiceClient();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        let parent: any = serviceClient.asServiceRole;
-        for (const prop of path.slice(0, -1)) parent = parent[prop];
-        return parent[path[path.length - 1]](...args);
+      apply(_target, _thisArg, args) {
+        // `actors.Name(room)` selects a room synchronously; only its methods are calls.
+        if (path.length === 2 && path[0] === "actors") {
+          return self._b44ServiceActorRef(path[1], args[0]);
+        }
+        return self._b44ServiceClient().then((serviceClient) => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          let parent: any = serviceClient.asServiceRole;
+          for (const prop of path.slice(0, -1)) parent = parent[prop];
+          return parent[path[path.length - 1]](...args);
+        });
       },
+    });
+  }
+
+  private _b44ServiceActorRef(name: PropertyKey, instanceId: unknown): object {
+    return new Proxy({}, {
+      get: (ref, method) =>
+        isActorMethodName(ref, method)
+          ? async (input?: unknown) =>
+              (await this._b44ServiceClient()).asServiceRole.actors[name](instanceId)[method](input)
+          : Reflect.get(ref, method),
     });
   }
 
