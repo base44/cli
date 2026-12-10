@@ -1,4 +1,4 @@
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { fixture, setupCLITests } from "./testkit/index.js";
 
 describe("connectors pull command", () => {
@@ -96,5 +96,29 @@ describe("connectors pull command", () => {
     t.expectResult(result).toSucceed();
     t.expectResult(result).toContain("Written: slack, stripe");
     t.expectResult(result).toContain("Pulled 2 connectors");
+  });
+
+  it("pulls connectors whose account metadata is null", async () => {
+    // Older connectors (e.g. a Wix connector created before the server stored
+    // account identifiers) come back with `user_email: null`.
+    await t.givenLoggedInWithProject(fixture("basic"));
+    t.api.mockConnectorsList({
+      integrations: [
+        {
+          integration_type: "wix",
+          status: "active",
+          scopes: [],
+          user_email: null,
+        },
+      ],
+    });
+    t.api.mockStripeStatus({ stripe_mode: null });
+
+    const result = await t.run("connectors", "pull");
+
+    t.expectResult(result).toSucceed();
+    t.expectResult(result).toContain("Written: wix");
+    const written = await t.readProjectFile("base44/connectors/wix.jsonc");
+    expect(written).not.toContain("null");
   });
 });

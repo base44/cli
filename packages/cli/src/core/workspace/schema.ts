@@ -31,16 +31,16 @@ export const WorkspaceListResponseSchema = z.object({
 /** Response from POST /api/apps/{id}/metadata/move-to-workspace. */
 export const MoveAppResponseSchema = z
   .looseObject({
-    success: z.boolean().optional(),
-    message: z.string().optional(),
-    app_id: z.string().optional(),
-    new_workspace_id: z.string().optional(),
+    success: z.boolean().nullish(),
+    message: z.string().nullish(),
+    app_id: z.string().nullish(),
+    new_workspace_id: z.string().nullish(),
   })
   .transform((data) => ({
     success: data.success ?? true,
-    message: data.message,
-    appId: data.app_id,
-    newWorkspaceId: data.new_workspace_id,
+    message: data.message ?? undefined,
+    appId: data.app_id ?? undefined,
+    newWorkspaceId: data.new_workspace_id ?? undefined,
   }));
 
 export type MoveAppResult = z.infer<typeof MoveAppResponseSchema>;
