@@ -141,6 +141,14 @@ export async function createDevServer(
     emitEntityEvent(...args),
   );
   app.use("/api/apps/:appId/entities", entityRoutes);
+  // An entity call the local backend does not implement answers here. Passing
+  // it to production (the catch-all below) would read or write the live app's
+  // records from a local dev session.
+  app.use("/api/apps/:appId/entities", (req, res) => {
+    const message = `${req.method} ${req.originalUrl.split("?")[0]} is not supported by the local backend`;
+    devLogger.error(message);
+    res.status(501).json({ error: message });
+  });
 
   const authRouter = createAuthRouter(db, devLogger);
   app.use("/api/apps/:appId/auth", authRouter);

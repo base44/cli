@@ -13,7 +13,8 @@ answers everything:
 
 - `/api/apps/**` and `/api/app-logs/**` — the platform's own surface: entities,
   functions, auth, media, integrations, app logs, falling back to a proxy to base44.app for what the local server
-  does not implement.
+  does not implement — except entities: an entity route the local server does not implement answers `501`,
+  so local data never mixes with production.
 - everything else — forwarded to the app's dev server, **including the app's own
   routes under `/api`** (`/api/time` is the app's; `/api/apps/...` is not).
 

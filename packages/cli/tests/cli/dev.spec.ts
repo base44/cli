@@ -373,6 +373,65 @@ describe("dev command", () => {
     });
   });
 
+  it("serves count and cursor pages locally, and never sends an entity call to production", async () => {
+    await t.givenLoggedInWithProject(fixture("with-entities"));
+
+    const handle = await t.runLive("dev");
+    const devServerUrl = await waitForDevServer(handle);
+    const url = `${devServerUrl}/api/apps/${t.api.appId}/entities/Product`;
+    const headers = {
+      "Content-Type": "application/json",
+      "X-App-Id": t.api.appId,
+    };
+
+    for (const title of ["a", "b", "c"]) {
+      await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ title }),
+      });
+    }
+
+    const count = await fetch(
+      `${url}/count?q=${encodeURIComponent('{"title":{"$ne":"a"}}')}`,
+      { headers },
+    );
+    await expect(count.json()).resolves.toEqual({ count: 2 });
+
+    const first = (await (
+      await fetch(`${url}/v2/list?limit=2&sort=title`, { headers })
+    ).json()) as {
+      items: { title: string }[];
+      next_cursor: string | null;
+      has_more: boolean;
+    };
+    expect(first.items.map((item) => item.title)).toEqual(["a", "b"]);
+    expect(first.has_more).toBe(true);
+    const second = (await (
+      await fetch(
+        `${url}/v2/list?limit=2&sort=title&cursor=${first.next_cursor}`,
+        { headers },
+      )
+    ).json()) as {
+      items: { title: string }[];
+      next_cursor: string | null;
+      has_more: boolean;
+    };
+    expect(second.items.map((item) => item.title)).toEqual(["c"]);
+    expect(second.next_cursor).toBeNull();
+
+    // Not implemented locally: answered here, not proxied to the live app.
+    const unsupported = await fetch(`${url}/aggregate`, {
+      method: "POST",
+      headers,
+      body: "{}",
+    });
+    expect(unsupported.status).toBe(501);
+
+    const result = await handle.stop();
+    t.expectResult(result).toSucceed();
+  });
+
   it("allows service-role JWTs to bypass denied entity create RLS", async () => {
     await t.givenLoggedInWithProject(fixture("with-private-note-entity"));
 
