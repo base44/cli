@@ -1,0 +1,6 @@
+{
+  "name": "Public App Without Sign-In Page",
+  "site": {
+    "serveCommand": "node app-server.cjs"
+  }
+}

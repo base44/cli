@@ -238,6 +238,41 @@ describe("dev command in front of a private app", () => {
     t.expectResult(result).toSucceed();
   });
 
+  it("serves its sign-in page to a public app that has none, without gating pages", async () => {
+    const { handle, url } = await startDevServer(
+      "with-public-app-server-no-login",
+    );
+
+    // Pages load without a session: a public app is never gated.
+    const home = await fetch(`${url}/`, { headers: page, redirect: "manual" });
+    expect(home.status).toBe(200);
+
+    // `navigateToLogin()` lands on /login, which the app does not serve.
+    const loginPage = await fetch(
+      `${url}/login?from_url=${encodeURIComponent(`${url}/`)}`,
+      {
+        headers: page,
+      },
+    );
+    expect(loginPage.status).toBe(200);
+    expect(await loginPage.text()).toContain(`Continue as ${email}`);
+
+    const signIn = await fetch(`${url}/login`, {
+      method: "POST",
+      body: new URLSearchParams({ from_url: `${url}/` }),
+      redirect: "manual",
+    });
+    expect(signIn.status).toBe(303);
+    const token =
+      new URL(signIn.headers.get("location") ?? "").searchParams.get(
+        "access_token",
+      ) ?? "";
+    expect(jwt.decode(token)?.sub).toBe(email);
+
+    const result = await handle.stop();
+    t.expectResult(result).toSucceed();
+  });
+
   it("leaves sign-in to a public app", async () => {
     const { handle, url } = await startDevServer("with-app-server");
 

@@ -50,8 +50,11 @@ app accepts. Ctrl-C exits the process: the front door lives in it.
 
 ## Private and Workspace Apps
 
-A public app handles sign-in itself, so `/login` goes to its dev server like any
-other page. A private or workspace app is behind the platform's login in
+A public app is never gated. `/login` goes to its dev server like any other
+page when the dev server answers it; when it answers 404 (the TanStack Start
+template ships no sign-in page), the CLI serves its own sign-in page there
+instead, as the platform does in production, so `navigateToLogin()` works
+locally. That probe and the page are `gatePages: false` in the login gate. A private or workspace app is behind the platform's login in
 production, and the CLI stands in for it locally
 (`src/cli/dev/dev-server/routes/login-gate.ts`). Whether the app is gated comes
 from `visibility` in `config.jsonc` (what deploy applies), else the app's

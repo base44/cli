@@ -111,24 +111,37 @@ async function resolveConfiguredSite(app: LinkedApp): Promise<{
  * A private or workspace app sits behind a login, which the CLI provides
  * locally. The config's `visibility` is what deploy applies, so it wins; the
  * server's setting decides otherwise, and an unreachable server means public.
+ * A public app is not gated; with `publicSignIn` it still gets the CLI's
+ * sign-in page at `/login` when it has none of its own, as the platform does.
  */
 async function resolveLoginGate(
   app: LinkedApp,
   visibility: Visibility | undefined,
-  gate: Pick<LoginGateOptions, "dataSource"> & {
+  gate: Pick<LoginGateOptions, "dataSource" | "appServesLogin"> & {
     mintToken: (email: string) => Promise<string>;
+    publicSignIn?: boolean;
   },
 ): Promise<LoginGateOptions | undefined> {
   const resolved =
     visibility ?? (await getAppVisibility(app.id).catch(() => "public"));
-  if (resolved === "public") {
+  const gatePages = resolved !== "public";
+  if (!gatePages && !gate.publicSignIn) {
     return undefined;
   }
-  const { email } = await readAuth();
+  // Signed out of the CLI, a public app simply runs without the sign-in page.
+  const auth = gatePages
+    ? await readAuth()
+    : await readAuth().catch(() => undefined);
+  if (!auth) {
+    return undefined;
+  }
+  const { email } = auth;
   return {
     email,
     dataSource: gate.dataSource,
     mintToken: () => gate.mintToken(email),
+    gatePages,
+    appServesLogin: gate.appServesLogin,
   };
 }
 
@@ -201,13 +214,16 @@ async function localDevAction(
 ): Promise<RunCommandResult> {
   const { site, visibility } = await resolveConfiguredSite(app);
   const siteUrlPromise = getSiteUrl().catch(() => undefined);
+  const appServerOrigin = createAppServerOrigin();
   const loginGate = site
     ? await resolveLoginGate(app, visibility, {
         dataSource: "a local database where your account is an admin",
         mintToken: async (email) => createJwtToken(email),
+        publicSignIn: true,
+        appServesLogin: async () =>
+          servesPage(await appServerOrigin.waitForOrigin(), "/login"),
       })
     : undefined;
-  const appServerOrigin = createAppServerOrigin();
 
   const backend = await createDevServer({
     log: ctx.log,
@@ -264,4 +280,15 @@ export function getDevCommand(): Command {
     )
     .hook("preAction", validateDevOptions)
     .action(devAction);
+}
+
+/** Whether the app's dev server answers a page load at `path` with a page. */
+async function servesPage(origin: string, path: string): Promise<boolean> {
+  const response = await fetch(new URL(path, origin), {
+    headers: { accept: "text/html" },
+    redirect: "manual",
+    signal: AbortSignal.timeout(10_000),
+  });
+  await response.body?.cancel();
+  return response.status !== 404;
 }

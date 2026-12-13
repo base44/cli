@@ -13,45 +13,73 @@ export interface LoginGateOptions {
   dataSource: string;
   /** Mints the access token the app's SDK stores once the developer signs in. */
   mintToken: () => Promise<string>;
+  /**
+   * Whether page loads without a session are sent to sign in: true for a
+   * private or workspace app. A public app is never gated; it gets the sign-in
+   * page only at `/login`, and only when `appServesLogin` says the app has no
+   * page of its own there.
+   */
+  gatePages: boolean;
+  /** Asks the app's dev server whether it serves `/login` itself. */
+  appServesLogin?: () => Promise<boolean>;
 }
 
 /**
- * Stands in for the platform's login in front of a private or workspace app:
+ * Stands in for the platform's login. In front of a private or workspace app:
  * page loads without a session are sent to the CLI's own sign-in page, which
  * hands the app an access token the way the hosted login does
  * (`?access_token=` on the way back) and keeps it in a session cookie. Like the
  * platform's, that cookie identifies the visitor on requests that carry no
  * token of their own, such as page loads the app renders on the server.
+ *
+ * A public app is not gated, but the platform still serves `/login` for one
+ * that has no sign-in page of its own, so `navigateToLogin()` works: the CLI
+ * does the same, and keeps the session cookie once the developer signs in.
  */
 export function createLoginGate(
-  { email, dataSource, mintToken }: LoginGateOptions,
+  { email, dataSource, mintToken, gatePages, appServesLogin }: LoginGateOptions,
   logger: DevLogger,
 ): Router {
   const router = Router();
 
-  router.get(LOGIN_PATH, (req, res) => {
+  // A public app's own `/login` page wins over the CLI's.
+  const leaveLoginToApp = async () =>
+    !gatePages && (await appServesLogin?.().catch(() => false)) === true;
+
+  router.get(LOGIN_PATH, async (req, res, next) => {
+    if (await leaveLoginToApp()) {
+      next();
+      return;
+    }
     const fromUrl = sameOriginTarget(req, req.query.from_url).toString();
     res.type("html").send(loginPage(email, dataSource, fromUrl));
   });
 
-  router.post(LOGIN_PATH, urlencoded({ extended: false }), async (req, res) => {
-    let token: string;
-    try {
-      token = await mintToken();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      logger.error(`Sign-in failed: ${message}`);
-      res.status(502).type("text").send(`Sign-in failed: ${message}`);
-      return;
-    }
-    const target = sameOriginTarget(req, req.body?.from_url);
-    target.searchParams.set("access_token", token);
-    res.setHeader(
-      "Set-Cookie",
-      `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax`,
-    );
-    res.redirect(303, target.toString());
-  });
+  router.post(
+    LOGIN_PATH,
+    async (_req, _res, next) => {
+      next((await leaveLoginToApp()) ? "router" : undefined);
+    },
+    urlencoded({ extended: false }),
+    async (req, res) => {
+      let token: string;
+      try {
+        token = await mintToken();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        logger.error(`Sign-in failed: ${message}`);
+        res.status(502).type("text").send(`Sign-in failed: ${message}`);
+        return;
+      }
+      const target = sameOriginTarget(req, req.body?.from_url);
+      target.searchParams.set("access_token", token);
+      res.setHeader(
+        "Set-Cookie",
+        `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax`,
+      );
+      res.redirect(303, target.toString());
+    },
+  );
 
   router.get(LOGOUT_PATH, (req, res) => {
     res.setHeader(
@@ -64,7 +92,7 @@ export function createLoginGate(
   router.use((req, res, next) => {
     const token = sessionToken(req);
     if (!token) {
-      if (isPageLoad(req)) {
+      if (gatePages && isPageLoad(req)) {
         redirectToLogin(req, res);
         return;
       }
@@ -152,7 +180,7 @@ function loginPage(email: string, dataSource: string, fromUrl: string): string {
 </head>
 <body>
 <main>
-  <h1>Sign in to this private app</h1>
+  <h1>Sign in to this app</h1>
   <p>In local development you sign in as the Base44 account the CLI is signed in with. The app uses ${escapeHtml(dataSource)}.</p>
   <form method="post" action="${LOGIN_PATH}">
     <input type="hidden" name="from_url" value="${escapeHtml(fromUrl)}">
