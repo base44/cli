@@ -1,12 +1,17 @@
 import { login } from "@/cli/commands/auth/login-flow.js";
 import type { CLIContext } from "@/cli/types.js";
 import {
+  getWorkspaceApiKeyFromEnv,
   hasWorkspaceApiKeyAuth,
   isLoggedIn,
   readAuth,
   seedAuthFromEnv,
 } from "@/core/auth/index.js";
-import { AuthRequiredError, InternalError } from "@/core/errors.js";
+import {
+  AuthRequiredError,
+  IGNORED_API_KEY_MESSAGE,
+  InternalError,
+} from "@/core/errors.js";
 import type { AppContext } from "@/core/project/index.js";
 import { initAppContext } from "@/core/project/index.js";
 
@@ -26,7 +31,16 @@ export async function ensureAuth(ctx: CLIContext): Promise<void> {
   // tools) before the login check, so env tokens satisfy auth without a login.
   await seedAuthFromEnv();
 
+  // A key without the workspace prefix is not used for auth; say so rather
+  // than leaving the developer to wonder why it had no effect.
+  const ignoredKeyMessage = getWorkspaceApiKeyFromEnv()
+    ? IGNORED_API_KEY_MESSAGE
+    : undefined;
+
   const loggedIn = await isLoggedIn();
+  if (ignoredKeyMessage && loggedIn) {
+    ctx.log.warn(ignoredKeyMessage);
+  }
 
   if (!loggedIn) {
     if (ctx.isNonInteractive) {
@@ -39,6 +53,9 @@ export async function ensureAuth(ctx: CLIContext): Promise<void> {
           },
         ],
       });
+    }
+    if (ignoredKeyMessage) {
+      ctx.log.warn(ignoredKeyMessage);
     }
     ctx.log.info("You need to login first to continue.");
     await login(ctx);

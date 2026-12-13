@@ -90,6 +90,16 @@ describe("env credential seeding", () => {
     expect(await t.readAuthFile()).toBeNull();
   });
 
+  it("says why a BASE44_API_KEY without the workspace prefix did not sign in", async () => {
+    t.givenEnv({ BASE44_API_KEY: "not-a-workspace-key" });
+
+    const result = await t.run("whoami");
+
+    t.expectResult(result).toFail();
+    t.expectResult(result).toContain("not a workspace API key");
+    t.expectResult(result).toContain("b44k_");
+  });
+
   it("uses BASE44_API_KEY as the api_key header for API calls", async () => {
     await t.givenProject(fixture("with-entities"));
     const workspaceApiKey =
