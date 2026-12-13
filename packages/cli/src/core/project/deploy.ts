@@ -88,7 +88,7 @@ interface DeployAllResult {
   connectorResults?: ConnectorSyncResult[];
 }
 
-export interface DeployAllOptions {
+interface DeployAllOptions {
   /** The commit the built output came from; resolved from the checkout if omitted. */
   gitHash?: string;
   /** Replace the build the commit already has (static builds only). */
