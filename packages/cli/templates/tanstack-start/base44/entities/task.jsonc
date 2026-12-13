@@ -1,0 +1,26 @@
+{
+  "name": "Task",
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "What needs doing"
+    },
+    "completed": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether the task is done"
+    }
+  },
+  "required": ["title"],
+  // A shared, public task list: anyone can read, add and check off tasks; only
+  // admins can delete them. Tighten these rules before storing anything private,
+  // e.g. "read": { "created_by_id": "{{user.id}}" } for each user's own tasks.
+  "rls": {
+    "create": true,
+    "read": true,
+    "update": true,
+    "delete": { "user_condition": { "role": "admin" } }
+  }
+}

@@ -87,6 +87,15 @@ server bounced it instead of serving it — almost always a Vite proxy forwardin
 all of `/api` rather than just `/api/apps` and `/api/app-logs`. That answers 508 with the fix rather
 than looping.
 
+## The TanStack Start Template
+
+`base44 create`'s default template (`templates/tanstack-start/`) is the app this
+front door is for: `src/start.js` applies `src/lib/auth-middleware.js` to every
+server function and request, which builds `context.getBase44()` with
+`createClientFromRequest` from the headers above. Opened on the app dev
+server's own port those headers are missing and `getBase44()` throws, which is
+why the URL to open is the front door's.
+
 ## Testing
 
 `tests/cli/dev-app-server.spec.ts` drives the real command against the

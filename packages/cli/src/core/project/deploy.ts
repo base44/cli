@@ -88,7 +88,7 @@ interface DeployAllResult {
   connectorResults?: ConnectorSyncResult[];
 }
 
-interface DeployAllOptions {
+export interface DeployAllOptions {
   /** The commit the built output came from; resolved from the checkout if omitted. */
   gitHash?: string;
   /** Replace the build the commit already has (static builds only). */
@@ -186,7 +186,7 @@ export async function deployAll(
  * keeps the archive upload, which publishes as it always did; a worker build has
  * no archive form, so there the commit is required.
  */
-async function deployProjectSite(
+export async function deployProjectSite(
   project: ProjectData["project"],
   options?: DeployAllOptions,
 ): Promise<string | undefined> {

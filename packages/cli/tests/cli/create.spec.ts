@@ -1,5 +1,7 @@
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { execa } from "execa";
 import { describe, expect, it } from "vitest";
 import { setupCLITests } from "./testkit/index.js";
 
@@ -76,15 +78,104 @@ describe("create command", () => {
     expect(config).toContain('"visibility": "public"');
   });
 
-  it("scaffolds backend-and-client with the editor-app client convention", async () => {
+  it("scaffolds the TanStack Start template by default", async () => {
     await t.givenLoggedIn({ email: "test@example.com", name: "Test User" });
-    t.api.mockCreateApp({ id: "convention-app-id", name: "Convention App" });
+    t.api.mockCreateApp({ id: "tanstack-app-id", name: "Tanstack App" });
 
-    const projectPath = join(t.getTempDir(), "convention-app");
+    const projectPath = join(t.getTempDir(), "tanstack-app");
 
     const result = await t.run(
       "create",
-      "Convention App",
+      "Tanstack App",
+      "--path",
+      projectPath,
+      "--no-skills",
+    );
+
+    t.expectResult(result).toSucceed();
+
+    // Server code is server functions and server routes, not backend functions.
+    const serverFns = await readFile(
+      join(projectPath, "src", "lib", "server-fns.js"),
+      "utf-8",
+    );
+    expect(serverFns).toContain("createServerFn");
+    expect(serverFns).toContain("context.getBase44()");
+    await expect(
+      readFile(join(projectPath, "src", "routes", "api", "tasks.js"), "utf-8"),
+    ).resolves.toContain("server:");
+    expect(existsSync(join(projectPath, "base44", "functions"))).toBe(false);
+
+    // The document title comes from the project name.
+    const root = await readFile(
+      join(projectPath, "src", "routes", "__root.jsx"),
+      "utf-8",
+    );
+    expect(root).toContain('{ title: "Tanstack App" }');
+
+    // The browser client keeps the editor-app convention.
+    const client = await readFile(
+      join(projectPath, "src", "api", "base44Client.js"),
+      "utf-8",
+    );
+    expect(client).toContain('serverUrl: ""');
+    expect(client).not.toContain("tanstack-app-id");
+
+    const config = await readFile(
+      join(projectPath, "base44", "config.jsonc"),
+      "utf-8",
+    );
+    expect(config).toContain('"serveCommand": "npm run dev"');
+    expect(config).not.toContain('"outputDirectory"');
+
+    const appConfig = await readFile(
+      join(projectPath, "base44", ".app.jsonc"),
+      "utf-8",
+    );
+    expect(appConfig).toContain("tanstack-app-id");
+
+    // Dotfiles npm would drop from the published package are rendered.
+    const gitignore = await readFile(join(projectPath, ".gitignore"), "utf-8");
+    expect(gitignore).toContain("src/routeTree.gen.ts");
+  });
+
+  it("starts the project as a git repository with the scaffold committed", async () => {
+    await t.givenLoggedIn({ email: "test@example.com", name: "Test User" });
+    t.api.mockCreateApp({ id: "git-app-id", name: "Git App" });
+
+    const projectPath = join(t.getTempDir(), "git-app");
+
+    const result = await t.run(
+      "create",
+      "Git App",
+      "--path",
+      projectPath,
+      "--no-skills",
+    );
+
+    t.expectResult(result).toSucceed();
+    const { stdout: tracked } = await execa("git", ["ls-files"], {
+      cwd: projectPath,
+    });
+    expect(tracked).toContain("src/routes/index.jsx");
+    expect(tracked).toContain("package-lock.json");
+    // The local app link is per-developer and never committed.
+    expect(tracked).not.toContain(".app.jsonc");
+    const { stdout: status } = await execa("git", ["status", "--porcelain"], {
+      cwd: projectPath,
+    });
+    expect(status).toBe("");
+  });
+
+  it("accepts the retired backend-and-client template id", async () => {
+    await t.givenLoggedIn({ email: "test@example.com", name: "Test User" });
+    t.api.mockCreateApp({ id: "alias-app-id", name: "Alias App" });
+
+    const projectPath = join(t.getTempDir(), "alias-app");
+
+    const result = await t.run(
+      "create",
+      "Alias App",
       "--path",
       projectPath,
       "--template",
@@ -93,33 +184,9 @@ describe("create command", () => {
     );
 
     t.expectResult(result).toSucceed();
-
-    const client = await readFile(
-      join(projectPath, "src", "api", "base44Client.js"),
-      "utf-8",
+    expect(existsSync(join(projectPath, "src", "lib", "server-fns.js"))).toBe(
+      true,
     );
-    expect(client).toContain("serverUrl: ''");
-    expect(client).toContain("@/lib/app-params");
-    expect(client).not.toContain("convention-app-id");
-
-    const appParams = await readFile(
-      join(projectPath, "src", "lib", "app-params.js"),
-      "utf-8",
-    );
-    expect(appParams).toContain("VITE_BASE44_APP_ID");
-    expect(appParams).toContain("VITE_BASE44_APP_BASE_URL");
-
-    const viteConfig = await readFile(
-      join(projectPath, "vite.config.js"),
-      "utf-8",
-    );
-    expect(viteConfig).toContain("@base44/vite-plugin");
-
-    const appConfig = await readFile(
-      join(projectPath, "base44", ".app.jsonc"),
-      "utf-8",
-    );
-    expect(appConfig).toContain("convention-app-id");
   });
 
   it("infers path from name when --path is not provided", async () => {
