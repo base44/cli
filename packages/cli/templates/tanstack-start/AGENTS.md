@@ -17,6 +17,12 @@ If your agent supports Agent Skills, install or update Base44 skills before Base
 npx skills add base44/skills
 ```
 
+The `base44-platform-*` skills are written for apps the Base44 builder edits in its cloud sandbox. Their TanStack references hold this app's conventions, but where they differ from this file, this file wins:
+
+- Files: this is a local git repository. Nothing is committed, synced or checkpointed for you, and nothing goes live until you run `base44 deploy` (or `base44 entities push` for entities alone).
+- Auth: this starter does not ship the builder's MFA screens (`MfaPage`, `MfaFlow`, `MfaManage`, `@/lib/authMfa`, `@/lib/authMfaFlow`) and has no `/mfa` route. Do not create them or wire their calls; the auth pages below hand a sign-in that needs a second factor to the platform's own MFA page.
+- The agent-profile lookup and custom-auth enrollment checks are builder concepts: follow **Adding Authentication** below instead.
+
 ## Key Files
 
 - `src/routes/__root.jsx`: the HTML document (`<html>`, `<head>` via `HeadContent`, `<Scripts />`) and the providers. There is **no `index.html`**.
@@ -47,7 +53,7 @@ import { AuthGateError, requireSignedIn } from "@/components/auth/AuthGate";
 export const Route = createFileRoute("/_authed")({ ssr: false, beforeLoad: requireSignedIn, errorComponent: AuthGateError });
 ```
 
-- **The app's own auth pages** (an app with custom auth, which serves `/login` itself instead of the platform): create all four routes together, even when only one was asked for — each page links to the others and the reset email targets `/reset-password`. Each route file only wires a page component from `src/components/auth/`:
+- **The app's own auth pages**: by default `/login` is the platform's hosted page, so a new app needs no auth routes. Add the app's own pages only when the user asks for custom sign-in or sign-up screens; then create all four routes together, even when only one was asked for — each page links to the others and the reset email targets `/reset-password`. Each route file only wires a page component from `src/components/auth/`:
 
 | Route file | Path | Component |
 | --- | --- | --- |
@@ -73,6 +79,7 @@ export const Route = createFileRoute("/login")({ ssr: false, head: () => ({ meta
 - `authMiddleware` only forwards the visitor's token; it does not reject anyone. A server function that needs a signed-in caller adds `.middleware([requireUser])` (from `src/lib/auth-middleware.js`) and reads `context.user`. Then check that this user may touch the records it asks for (owner, membership or role) before reading or changing them.
 - Validate input with `.validator(...)` (zod is installed) — never trust ids, emails or roles sent by the caller.
 - `context.getBase44().asServiceRole` bypasses every entity access rule. Use it only after `requireUser` plus an ownership/role check, or in a webhook that verifies its signature — never in a handler an anonymous caller reaches, and never to "fix" a page that renders empty for anonymous visitors.
+- Every record carries built-in `created_by` (the creator's email) and `created_by_id`. A `read` rule of `true` lets anyone who can call the API read them with the SDK, so a server function returns only the fields a page needs, and an entity whose creators should stay private gets a narrower `read` rule. For signed-in users only, use `{ "user_condition": { "id": "{{user.id}}" } }`.
 - Bound every input of a credit-spending function: `.max()` on strings and arrays, `z.enum` for choices.
 - The app's own code calls the server only through server functions, never by fetching one of its own routes. A server route (`src/routes/api/*`) is for a URL something else requests: a webhook or callback another service calls, a link or image the browser loads by itself (`<a href>`, `<img src>`), a feed or a public API. Those requests carry no visitor token, so such a route is public, verifies a webhook signature, or checks a short-lived signed token a server function issued. A route whose callers do send a Base44 token adds `server: { middleware: [requireUserRoute], handlers }` (from `src/lib/auth-middleware.js`): it answers anonymous callers with 401 and sets `context.user`. Put it only on `src/routes/api/*` files — a route's middleware also runs for every route under it.
 - Never forward, log or return incoming request headers: the platform's request headers carry a service credential for this app.
