@@ -1,13 +1,20 @@
-import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { globby } from "globby";
 import pMap from "p-map";
-import { CONFIG_FILE_EXTENSION_GLOB } from "@/core/consts.js";
+import {
+  CONFIG_FILE_EXTENSION,
+  CONFIG_FILE_EXTENSION_GLOB,
+} from "@/core/consts.js";
 import { InvalidInputError } from "@/core/errors.js";
 import type { BuildTarget } from "@/core/project/target.js";
 import type { FullStackBuild } from "@/core/site/full-stack.js";
 import { resolveFullStackBuild } from "@/core/site/full-stack.js";
-import { describeBuildOutput, hashFileInto } from "@/core/site/manifest.js";
+import { describeBuildOutput } from "@/core/site/manifest.js";
+import {
+  collectSourceMaps,
+  isInsideSourceMaps,
+} from "@/core/source-maps/collect.js";
+import { digestFile } from "@/core/utils/digest.js";
 import { pathExists, readJsonFile, readTextFile } from "@/core/utils/fs.js";
 import { compileActors } from "@/core/version/actors.js";
 import { compileBackendBundles } from "@/core/version/functions.js";
@@ -28,12 +35,6 @@ const HASH_CONCURRENCY = 32;
 /** Served for any unmatched path — but only when the platform is what serves. */
 const ENTRY = "index.html";
 
-/** Deliberately not `hashAsset` — see {@link ArtifactFile.digest}. */
-async function digestFile(absolutePath: string): Promise<string> {
-  const hash = await hashFileInto(createHash("sha256"), absolutePath);
-  return `sha256:${hash.digest("hex")}`;
-}
-
 /**
  * Every file a build emitted, addressed and hashed. An empty directory is an
  * empty set, not an error: a Worker that answers every path itself is a complete
@@ -45,9 +46,17 @@ async function digestFile(absolutePath: string): Promise<string> {
  */
 export async function collectBuildOutput(
   outputDir: string,
-  options: { entryFile?: string } = {},
+  options: {
+    entryFile?: string;
+    /** Left out before anything is counted or hashed. */
+    exclude?: (absolutePath: string) => boolean;
+  } = {},
 ): Promise<ArtifactFile[]> {
-  const found = await describeBuildOutput(outputDir);
+  const { exclude } = options;
+  const walked = await describeBuildOutput(outputDir);
+  const found = exclude
+    ? walked.filter((file) => !exclude(file.absolutePath))
+    : walked;
 
   if (found.length > MAX_FILE_COUNT) {
     throw new InvalidInputError(
@@ -157,6 +166,32 @@ async function readRawResources(dir: string): Promise<Record<string, unknown>> {
 }
 
 /**
+ * The app's workflow files, keyed by file name without `.jsonc`, the way the
+ * platform reads the same directory: only `.jsonc` directly in it is a workflow
+ * (a `.json` file or a nested one is an ordinary file), and a dot-file counts
+ * (`.draft.jsonc` is the workflow `.draft`). Parsed and sent as written.
+ */
+async function readWorkflowFiles(
+  dir: string,
+): Promise<Record<string, unknown>> {
+  if (!(await pathExists(dir))) {
+    return {};
+  }
+  const files = await globby(`*.${CONFIG_FILE_EXTENSION}`, {
+    cwd: dir,
+    onlyFiles: true,
+    followSymbolicLinks: false,
+    dot: true,
+  });
+  const workflows: Record<string, unknown> = {};
+  for (const file of files.sort()) {
+    workflows[file.slice(0, -`.${CONFIG_FILE_EXTENSION}`.length)] =
+      await readJsonFile(join(dir, file));
+  }
+  return workflows;
+}
+
+/**
  * The app's MCP config as written, `""` when it has none. Text rather than parsed:
  * the platform reads this file as strict JSON, and the JSON5 reader above would
  * accept a file the platform reads as no config at all.
@@ -190,19 +225,55 @@ async function readAgentSkillFiles(
   return skills;
 }
 
+/**
+ * Each email template as written, keyed by its name: `emails/Welcome.html` is
+ * `Welcome`. Text rather than parsed: the platform compiles MJML and bounds the
+ * size. Only the folder's own `*.html` files are templates, and the folder is
+ * fixed, like the MCP config's, because it is the one the platform reads.
+ */
+async function readEmailFiles(
+  configDir: string,
+): Promise<Record<string, string>> {
+  const dir = join(configDir, "emails");
+  if (!(await pathExists(dir))) {
+    return {};
+  }
+  const files = await globby("*.html", {
+    cwd: dir,
+    onlyFiles: true,
+    followSymbolicLinks: false,
+  });
+  const emails: Record<string, string> = {};
+  for (const file of files.sort()) {
+    emails[file.replace(/\.html$/, "")] = await readTextFile(join(dir, file));
+  }
+  return emails;
+}
+
 export async function collectResources(
   configDir: string,
-  dirs: { entitiesDir: string; agentsDir: string; agentSkillsDir: string },
+  dirs: {
+    entitiesDir: string;
+    agentsDir: string;
+    agentSkillsDir: string;
+    workflowsDir: string;
+  },
 ): Promise<
-  Pick<ArtifactSet, "entities" | "agents" | "mcpConfig" | "agentSkills">
+  Pick<
+    ArtifactSet,
+    "entities" | "agents" | "mcpConfig" | "agentSkills" | "emails" | "workflows"
+  >
 > {
-  const [entities, agents, mcpConfig, agentSkills] = await Promise.all([
-    readRawResources(join(configDir, dirs.entitiesDir)),
-    readRawResources(join(configDir, dirs.agentsDir)),
-    readMcpConfig(configDir),
-    readAgentSkillFiles(join(configDir, dirs.agentSkillsDir)),
-  ]);
-  return { entities, agents, mcpConfig, agentSkills };
+  const [entities, agents, mcpConfig, agentSkills, emails, workflows] =
+    await Promise.all([
+      readRawResources(join(configDir, dirs.entitiesDir)),
+      readRawResources(join(configDir, dirs.agentsDir)),
+      readMcpConfig(configDir),
+      readAgentSkillFiles(join(configDir, dirs.agentSkillsDir)),
+      readEmailFiles(configDir),
+      readWorkflowFiles(join(configDir, dirs.workflowsDir)),
+    ]);
+  return { entities, agents, mcpConfig, agentSkills, emails, workflows };
 }
 
 /**
@@ -211,25 +282,45 @@ export async function collectResources(
  * One reader, so `publish` and `versions create` cannot disagree about what a
  * build left behind — a second would eventually declare a Worker's own files as
  * a static bundle, which is the one thing the platform reads as "serve from S3".
+ *
+ * `onWarning` hears what was left out rather than failing the build: a source
+ * map is never a reason not to publish.
  */
 export async function collectArtifacts(
   target: BuildTarget,
-  options: { routesFile?: string } = {},
+  options: {
+    routesFile?: string;
+    onWarning?: (message: string) => void;
+    /** The secrets mode the backend functions compile in — see {@link compileBackendBundles}. */
+    runtimeSecrets?: boolean;
+  } = {},
 ): Promise<ArtifactSet> {
   const built = await resolveFullStackBuild(target.root);
   const siteWorker = built ? await describeSiteWorker(built) : null;
   const routes = await collectRoutes(target.root, options.routesFile);
+  // Private maps are never assets, even when an output folder that is the
+  // project root walks straight into them — and are left out before the walk
+  // is counted or hashed, so they cannot push a build past the file limit.
+  const exclude = (absolutePath: string) =>
+    isInsideSourceMaps(target.root, absolutePath);
+  // One set, from wherever this build put it. The entry rule applies only
+  // when the PLATFORM serves it: a Worker's own asset settings answer an
+  // unmatched path, and a Worker that serves nothing is a complete app.
+  const assets = built
+    ? built.assetsDir
+      ? await collectBuildOutput(built.assetsDir, { exclude })
+      : []
+    : await collectBuildOutput(target.outputDir, {
+        entryFile: ENTRY,
+        exclude,
+      });
+  const sourceMaps = await collectSourceMaps(
+    target.root,
+    assets.map((asset) => asset.path),
+    { onWarning: options.onWarning },
+  );
   return {
-    // One set, from wherever this build put it. The entry rule applies only
-    // when the PLATFORM serves it: a Worker's own asset settings answer an
-    // unmatched path, and a Worker that serves nothing is a complete app.
-    assets: built
-      ? built.assetsDir
-        ? await collectBuildOutput(built.assetsDir)
-        : []
-      : await collectBuildOutput(target.outputDir, {
-          entryFile: ENTRY,
-        }),
+    assets,
     ...(siteWorker ? { siteWorker } : {}),
     // Compiled here, not by `base44 build`: `--no-build` skips only the site's
     // own build command, and a version without its functions would remove them.
@@ -237,6 +328,7 @@ export async function collectArtifacts(
       compileBackendBundles(
         target.root,
         join(target.configDir, target.functionsDir),
+        { runtimeSecrets: options.runtimeSecrets },
       ),
     ),
     actors: await tagStep("build", () =>
@@ -244,5 +336,6 @@ export async function collectArtifacts(
     ),
     ...(await collectResources(target.configDir, target)),
     ...(routes ? { routes } : {}),
+    ...(sourceMaps ? { sourceMaps } : {}),
   };
 }

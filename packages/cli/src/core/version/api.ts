@@ -9,6 +9,12 @@ import {
 } from "@/core/errors.js";
 import { putPresigned, putPresignedBody } from "@/core/site/upload.js";
 import type { ResolvedAssetsConfig } from "@/core/site/wrangler-config.js";
+import {
+  declaredSourceMap,
+  pairSourceMapUploads,
+  undeclaredSourceMapsWarning,
+  uploadSourceMaps,
+} from "@/core/source-maps/upload.js";
 import type {
   ActorArtifact,
   ArtifactFile,
@@ -205,6 +211,8 @@ export async function createVersion(
     sourceCommit?: string;
     concurrency?: number;
     progress?: CreateVersionProgress;
+    /** Hears a source map that did not upload, which fails nothing. */
+    onWarning?: (message: string) => void;
   } = {},
 ): Promise<CreateVersionResponse> {
   const declared = parse(
@@ -233,8 +241,16 @@ export async function createVersion(
           agents: artifacts.agents,
           mcp_config: artifacts.mcpConfig,
           agent_skills: artifacts.agentSkills,
+          emails: artifacts.emails,
+          workflows: artifacts.workflows,
           ...(artifacts.routes
             ? { routes: declaredRoutes(artifacts.routes) }
+            : {}),
+          // Only when the build left a manifest, even an empty one: the server
+          // forbids unknown fields, so a platform that predates maps must never
+          // see this one, and `[]` is how it tells "no maps" from "mode off".
+          ...(artifacts.sourceMaps
+            ? { source_maps: artifacts.sourceMaps.map(declaredSourceMap) }
             : {}),
           source_commit: options.sourceCommit,
         },
@@ -255,7 +271,27 @@ export async function createVersion(
   const actorsAt = declaredFiles.length + artifacts.backendBundles.length;
   const slotCount = actorsAt + artifacts.actors.length;
 
-  options.progress?.onDeclared?.({ fileCount: slotCount });
+  // Paired by BUNDLE. This server refuses a declaration with a field it
+  // predates, so one that signed nothing did take the maps, and refused them.
+  const {
+    puts: mapUploads,
+    leftOut,
+    undeclared,
+  } = pairSourceMapUploads(artifacts.sourceMaps, declared.sourceMapUploads);
+  if (undeclared.length > 0) {
+    options.onWarning?.(undeclaredSourceMapsWarning(undeclared));
+  }
+  // Said once, as a count: the platform already recorded why each was left
+  // out, and without this a later unmapped stack trace has no visible cause.
+  if (leftOut > 0) {
+    options.onWarning?.(
+      `${leftOut} of ${artifacts.sourceMaps?.length} source maps were not accepted (too large, past the build's allowance, or a Worker version's), so their bundles have no map.`,
+    );
+  }
+
+  options.progress?.onDeclared?.({
+    fileCount: slotCount + mapUploads.length,
+  });
 
   if (declared.uploads.length !== slotCount) {
     throw new InternalError(
@@ -282,10 +318,16 @@ export async function createVersion(
     );
   }
 
+  const totalFiles = declared.uploads.length + mapUploads.length;
   let uploadedFiles = 0;
-  await pMap(
-    declared.uploads,
-    async (upload, index) => {
+  const uploaded = () => {
+    uploadedFiles++;
+    options.progress?.onUpload?.({ uploadedFiles, totalFiles });
+  };
+
+  const concurrency = options.concurrency ?? DEFAULT_VERSION_UPLOAD_CONCURRENCY;
+  const tasks: Array<() => Promise<void>> = [
+    ...declared.uploads.map((upload, index) => async () => {
       if (index < declaredFiles.length) {
         await putPresigned(upload, declaredFiles[index].absolutePath);
       } else if (index < actorsAt) {
@@ -299,14 +341,18 @@ export async function createVersion(
           artifacts.actors[index - actorsAt].module,
         );
       }
-      uploadedFiles++;
-      options.progress?.onUpload?.({
-        uploadedFiles,
-        totalFiles: declared.uploads.length,
-      });
-    },
-    { concurrency: options.concurrency ?? DEFAULT_VERSION_UPLOAD_CONCURRENCY },
-  );
+      uploaded();
+    }),
+  ];
+  await pMap(tasks, (task) => task(), { concurrency });
+  // After everything the version needs, at the same concurrency, and within a
+  // deadline of their own, so a slow pipe can never cost the publish. A map is
+  // counted only when it landed.
+  await uploadSourceMaps(mapUploads, {
+    concurrency,
+    onWarning: options.onWarning,
+    onUploaded: uploaded,
+  });
 
   return parse(
     CreateVersionResponseSchema,

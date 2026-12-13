@@ -2,6 +2,8 @@ import type { ShardWrapper } from "@base44/functions-compiler";
 import { z } from "zod";
 import type { ModuleType } from "@/core/site/schema.js";
 import type { ResolvedAssetsConfig } from "@/core/site/wrangler-config.js";
+import type { SourceMapArtifact } from "@/core/source-maps/schema.js";
+import { SourceMapUploadSchema } from "@/core/source-maps/schema.js";
 
 /**
  * A file the build produced. `digest` is a full sha256, signed into the upload
@@ -104,9 +106,20 @@ export interface ArtifactSet {
   /** Each `agent-skills/<name>.md` as written, by skill name, `{}` when the app
    * has none. Always sent, for the reason `backendBundles` is. */
   agentSkills: Record<string, string>;
+  /** Each `emails/<Name>.html` as written, by name, `{}` when the app has none.
+   * Always sent, for the reason `backendBundles` is. */
+  emails: Record<string, string>;
+  /** Each `workflows/<key>.jsonc` as written, parsed, by file key, `{}` when the
+   * app has none. Always sent, for the reason `backendBundles` is. */
+  workflows: Record<string, unknown>;
   /** The app's routes. Absent when nothing named them and its routes are not
    * files this CLI can read: the platform then has no account of them. */
   routes?: RoutesArtifact;
+  /** The build's private source maps, from `.base44/source-maps/manifest.json`.
+   * Absent when the build left no manifest of its own (none, unreadable, or an
+   * earlier build's), so a build without one sends exactly what it always did;
+   * empty when it did and no map could be declared. */
+  sourceMaps?: SourceMapArtifact[];
 }
 
 /** The app's routes, in its router's order: a tie between two matching routes
@@ -152,18 +165,20 @@ export interface CreateVersionProgress {
   onUpload?: (progress: { uploadedFiles: number; totalFiles: number }) => void;
 }
 
+const PresignedPutSchema = z.object({
+  url: z.string(),
+  content_type: z.string(),
+  content_length: z.number(),
+  checksum_sha256: z.string(),
+});
+
 export const DeclareVersionResponseSchema = z
   .object({
     session_id: z.string(),
-    uploads: z.array(
-      z.object({
-        path: z.string(),
-        url: z.string(),
-        content_type: z.string(),
-        content_length: z.number(),
-        checksum_sha256: z.string(),
-      }),
-    ),
+    uploads: z.array(PresignedPutSchema.extend({ path: z.string() })),
+    /** One per source map the platform accepted. Absent from a server that
+     * predates them, and from any declaration that carried none. */
+    source_map_uploads: z.array(SourceMapUploadSchema).optional().default([]),
   })
   .transform((data) => ({
     sessionId: data.session_id,
@@ -174,6 +189,7 @@ export const DeclareVersionResponseSchema = z
       contentLength: upload.content_length,
       checksumSha256: upload.checksum_sha256,
     })),
+    sourceMapUploads: data.source_map_uploads,
   }));
 
 export const CreateVersionResponseSchema = z

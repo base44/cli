@@ -5,6 +5,7 @@ import {
   gitHashOption,
   outputDirOption,
   routesFileOption,
+  runtimeSecretsOption,
   targetOption,
 } from "@/cli/commands/versions/options.js";
 import type { CLIContext, RunCommandResult } from "@/cli/types.js";
@@ -24,6 +25,7 @@ interface PublishOptions {
   target?: string;
   concurrency?: number;
   routesFile?: string;
+  runtimeSecrets?: boolean;
 }
 
 /**
@@ -54,28 +56,43 @@ async function publishAction(
   }
 
   const gitHash = await resolveProvenanceCommit(target.root, options.gitHash);
-  const result = await runTask(
-    "Publishing...",
-    async (updateMessage) => {
-      // Inside the tag, so a missing output directory reports as a
-      // create_version failure rather than an envelope with no step.
-      const artifacts = await tagStep("create_version", () =>
-        collectArtifacts(target, { routesFile: options.routesFile }),
-      );
-      return await publishVersion(artifacts, {
-        sourceCommit: gitHash,
-        target: options.target,
-        concurrency: options.concurrency,
-        progress: {
-          onDeclared: ({ fileCount }) =>
-            updateMessage(`Uploading ${fileCount} files`),
-          onUpload: ({ uploadedFiles, totalFiles }) =>
-            updateMessage(`Uploaded ${uploadedFiles} of ${totalFiles} files`),
-        },
-      });
-    },
-    { successMessage: "Published", errorMessage: "Publish failed" },
-  );
+  // Held until the spinner stops, so they are not drawn over it.
+  const warnings: string[] = [];
+  const onWarning = (message: string) => warnings.push(message);
+  let result: Awaited<ReturnType<typeof publishVersion>>;
+  try {
+    result = await runTask(
+      "Publishing...",
+      async (updateMessage) => {
+        // Inside the tag, so a missing output directory reports as a
+        // create_version failure rather than an envelope with no step.
+        const artifacts = await tagStep("create_version", () =>
+          collectArtifacts(target, {
+            routesFile: options.routesFile,
+            onWarning,
+            runtimeSecrets: options.runtimeSecrets,
+          }),
+        );
+        return await publishVersion(artifacts, {
+          sourceCommit: gitHash,
+          target: options.target,
+          concurrency: options.concurrency,
+          onWarning,
+          progress: {
+            onDeclared: ({ fileCount }) =>
+              updateMessage(`Uploading ${fileCount} files`),
+            onUpload: ({ uploadedFiles, totalFiles }) =>
+              updateMessage(`Uploaded ${uploadedFiles} of ${totalFiles} files`),
+          },
+        });
+      },
+      { successMessage: "Published", errorMessage: "Publish failed" },
+    );
+  } finally {
+    for (const warning of warnings) {
+      log.warn(warning);
+    }
+  }
 
   if (!jsonMode) {
     log.message(theme.styles.dim(`version ${result.versionId}`));
@@ -100,5 +117,6 @@ export function getPublishCommand(): Command {
     .addOption(gitHashOption())
     .addOption(concurrencyOption())
     .addOption(routesFileOption())
+    .addOption(runtimeSecretsOption())
     .action(publishAction);
 }
