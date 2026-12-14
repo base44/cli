@@ -1,0 +1,21 @@
+// Base44 Project Configuration
+// JSONC enables inline documentation and discoverability directly in config files.
+// A TanStack Start app: server-rendered pages, server functions and server routes,
+// built for Cloudflare Workers and hosted on Base44.
+
+{
+  "name": "<%= name %>"<% if (description) { %>,
+  "description": "<%= description %>"<% } %>,
+
+  "visibility": "public",
+
+  // Site/hosting configuration
+  // Docs: https://docs.base44.com/developers/backend/overview/project-structure
+  // No outputDirectory: the build emits a Worker (dist/server) that brings its own
+  // assets (dist/client), and `base44 deploy` reads both from .wrangler/deploy.
+  "site": {
+    "installCommand": "npm ci",
+    "buildCommand": "npm run build",
+    "serveCommand": "npm run dev"
+  }
+}

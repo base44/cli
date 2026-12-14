@@ -149,7 +149,12 @@ async function uploadAssetBucket(
         { statusCode: error.response.status, cause: error },
       );
     }
-    throw await ApiError.fromHttpError(error, "uploading assets to Cloudflare");
+    // Name the host: a network policy that blocks it fails here with only
+    // "fetch failed", after entities were pushed and the site was built.
+    throw await ApiError.fromHttpError(
+      error,
+      `uploading assets to Cloudflare (${new URL(target.url).host})`,
+    );
   }
 
   const parsed = AssetUploadResponseSchema.safeParse(await response.json());

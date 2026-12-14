@@ -193,7 +193,15 @@ async function executeCreate(
   setAppContext({ id: projectId, projectRoot: resolvedPath });
 
   const summary = await completeProjectSetup(
-    { projectId, name, resolvedPath, deploy, skills, isInteractive },
+    {
+      projectId,
+      name,
+      resolvedPath,
+      deploy,
+      skills,
+      isInteractive,
+      initGitRepository: true,
+    },
     ctx,
   );
   printProjectSummary(summary, log);
@@ -245,7 +253,7 @@ export function getCreateCommand(): Command {
       .option("-p, --path <path>", "Path where to create the project")
       .option(
         "-t, --template <id>",
-        "Template ID (e.g., backend-only, backend-and-client)",
+        "Template ID: tanstack-start (default, full-stack) or backend-only",
       )
       .option("--deploy", "Build and deploy the site")
       .option("--no-skills", "Skip AI agent skills installation")
@@ -261,8 +269,8 @@ export function getCreateCommand(): Command {
         "after",
         `
 Examples:
-  $ base44 create my-app                                         Creates a base44 project at ./my-app
-  $ base44 create my-todo-app --template backend-and-client      Creates a base44 backend-and-client project at ./my-todo-app
+  $ base44 create my-app                                         Creates a full-stack TanStack Start project at ./my-app
+  $ base44 create my-api --template backend-only                 Creates a backend-only project at ./my-api
   $ base44 create my-app --path ./projects/my-app --deploy       Creates a base44 project at ./project/my-app and deploys it
   $ base44 create my-app --workspace 507f1f77bcf86cd799439011     Creates a base44 project in the given workspace`,
       )

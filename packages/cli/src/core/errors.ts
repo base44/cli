@@ -22,6 +22,17 @@ function usingWorkspaceApiKey(): boolean {
   return process.env.BASE44_API_KEY?.trim().startsWith("b44k_") ?? false;
 }
 
+/** Message for a BASE44_API_KEY that is set but is not a workspace key. */
+export const IGNORED_API_KEY_MESSAGE =
+  'BASE44_API_KEY is set but is not a workspace API key (those start with "b44k_"), so it was ignored.';
+
+function ignoredApiKeyHints(): { message: string }[] {
+  const key = process.env.BASE44_API_KEY?.trim();
+  return key && !usingWorkspaceApiKey()
+    ? [{ message: IGNORED_API_KEY_MESSAGE }]
+    : [];
+}
+
 // ============================================================================
 // API Error Response Parsing
 // ============================================================================
@@ -136,11 +147,14 @@ export class AuthRequiredError extends UserError {
 
   constructor(message = "Authentication required", options?: CLIErrorOptions) {
     super(message, {
-      hints: options?.hints ?? [
-        {
-          message: "Run 'base44 login' to authenticate",
-          command: "base44 login",
-        },
+      hints: [
+        ...ignoredApiKeyHints(),
+        ...(options?.hints ?? [
+          {
+            message: "Run 'base44 login' to authenticate",
+            command: "base44 login",
+          },
+        ]),
       ],
       cause: options?.cause,
     });

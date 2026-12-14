@@ -1,14 +1,14 @@
 {
   "templates": [
     {
-      "id": "backend-and-client",
-      "name": "Start from a template",
-      "description": "Full-stack example with a Base44 backend and a Vite + React client application",
-      "path": "backend-and-client"
+      "id": "tanstack-start",
+      "name": "Full-stack app (TanStack Start)",
+      "description": "Server-rendered React app with server functions and server routes on the Base44 backend",
+      "path": "tanstack-start"
     },
     {
       "id": "backend-only",
-      "name": "Create a basic project",
+      "name": "Backend only",
       "description": "Minimal Base44 backend for defining your data models and logic",
       "path": "backend-only"
     }

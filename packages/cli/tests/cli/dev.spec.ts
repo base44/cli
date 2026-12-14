@@ -1,3 +1,4 @@
+import getPort from "get-port";
 import jwt from "jsonwebtoken";
 import { describe, expect, it } from "vitest";
 import {
@@ -102,17 +103,20 @@ describe("dev command", () => {
     expect(output).toContain("Backend running on http://localhost:");
   });
 
-  it("--remote runs the serveCommand against the app's published URL", async () => {
+  it("--remote fronts the serveCommand, with the live app answering the platform", async () => {
     await t.givenLoggedInWithProject(fixture("with-serve-command"));
     t.api.mockSiteUrl({ url: "https://my-app.base44.app" });
 
     const handle = await t.runLive("dev", "--remote");
+    const url = await waitForDevServer(handle);
     await handle.waitForOutput(/SERVE_APP=/);
     await handle.stop();
 
     const output = handle.stdout.join("");
     expect(output).toContain(`SERVE_APP=${t.api.appId}`);
-    expect(output).toContain("URL=https://my-app.base44.app");
+    // The app's SDK talks to the front door, which forwards to the live app.
+    expect(output).toContain(`URL=${url}`);
+    expect(output).toContain("on the data of https://my-app.base44.app");
     expect(output).not.toContain("Backend running on");
   });
 
@@ -126,15 +130,16 @@ describe("dev command", () => {
     t.expectResult(result).toContain("site URL");
   });
 
-  it("--remote rejects --port", async () => {
+  it("--remote serves its front door on --port", async () => {
     await t.givenLoggedInWithProject(fixture("with-serve-command"));
+    t.api.mockSiteUrl({ url: "https://my-app.base44.app" });
+    const port = await getPort();
 
-    const result = await t.run("dev", "--remote", "--port", "5000");
+    const handle = await t.runLive("dev", "--remote", "--port", String(port));
+    const url = await waitForDevServer(handle);
+    await handle.stop();
 
-    t.expectResult(result).toFail();
-    t.expectResult(result).toContain(
-      "--port applies to the local backend, which --remote does not start",
-    );
+    expect(url).toBe(`http://localhost:${port}`);
   });
 
   it("--remote fails without a site.serveCommand", async () => {
@@ -366,6 +371,65 @@ describe("dev command", () => {
       const result = await handle.stop();
       t.expectResult(result).toSucceed();
     });
+  });
+
+  it("serves count and cursor pages locally, and never sends an entity call to production", async () => {
+    await t.givenLoggedInWithProject(fixture("with-entities"));
+
+    const handle = await t.runLive("dev");
+    const devServerUrl = await waitForDevServer(handle);
+    const url = `${devServerUrl}/api/apps/${t.api.appId}/entities/Product`;
+    const headers = {
+      "Content-Type": "application/json",
+      "X-App-Id": t.api.appId,
+    };
+
+    for (const title of ["a", "b", "c"]) {
+      await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ title }),
+      });
+    }
+
+    const count = await fetch(
+      `${url}/count?q=${encodeURIComponent('{"title":{"$ne":"a"}}')}`,
+      { headers },
+    );
+    await expect(count.json()).resolves.toEqual({ count: 2 });
+
+    const first = (await (
+      await fetch(`${url}/v2/list?limit=2&sort=title`, { headers })
+    ).json()) as {
+      items: { title: string }[];
+      next_cursor: string | null;
+      has_more: boolean;
+    };
+    expect(first.items.map((item) => item.title)).toEqual(["a", "b"]);
+    expect(first.has_more).toBe(true);
+    const second = (await (
+      await fetch(
+        `${url}/v2/list?limit=2&sort=title&cursor=${first.next_cursor}`,
+        { headers },
+      )
+    ).json()) as {
+      items: { title: string }[];
+      next_cursor: string | null;
+      has_more: boolean;
+    };
+    expect(second.items.map((item) => item.title)).toEqual(["c"]);
+    expect(second.next_cursor).toBeNull();
+
+    // Not implemented locally: answered here, not proxied to the live app.
+    const unsupported = await fetch(`${url}/aggregate`, {
+      method: "POST",
+      headers,
+      body: "{}",
+    });
+    expect(unsupported.status).toBe(501);
+
+    const result = await handle.stop();
+    t.expectResult(result).toSucceed();
   });
 
   it("allows service-role JWTs to bypass denied entity create RLS", async () => {

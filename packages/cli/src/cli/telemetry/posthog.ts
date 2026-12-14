@@ -33,6 +33,7 @@ export function getPostHogClient(): PostHog | null {
         flushInterval: 0,
         // Short timeout - don't block CLI on error path
         requestTimeout: POSTHOG_REQUEST_TIMEOUT_MS,
+        fetch: quietFetch,
       });
     } catch {
       // Failed to create client - log and continue without error reporting
@@ -41,4 +42,27 @@ export function getPostHogClient(): PostHog | null {
   }
 
   return client;
+}
+
+/**
+ * posthog-node prints a failed flush, stack and all, with `console.error`, so
+ * a blocked or unreachable telemetry host would put a stack trace in the
+ * middle of a command's output. Telemetry is best-effort: answer a network
+ * failure with an empty success instead, unless DEBUG is set.
+ */
+async function quietFetch(
+  url: string,
+  options: Parameters<typeof fetch>[1],
+): Promise<Response> {
+  try {
+    return await fetch(url, options);
+  } catch (error) {
+    if (process.env.DEBUG) {
+      throw error;
+    }
+    return new Response("{}", {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
 }

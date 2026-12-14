@@ -186,7 +186,7 @@ export async function deployAll(
  * keeps the archive upload, which publishes as it always did; a worker build has
  * no archive form, so there the commit is required.
  */
-async function deployProjectSite(
+export async function deployProjectSite(
   project: ProjectData["project"],
   options?: DeployAllOptions,
 ): Promise<string | undefined> {

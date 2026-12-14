@@ -1,0 +1,53 @@
+# <%= name %>
+
+A server-rendered [TanStack Start](https://tanstack.com/start) app on the [Base44](https://base44.com) backend: pages rendered on the server, server functions and server routes that read and write Base44 entities, hosted on Base44.
+
+## Develop
+
+```bash
+npm ci
+base44 dev
+```
+
+`base44 dev` runs a local Base44 backend (entities, auth, integrations) and the app's dev server behind one URL — open the URL it prints. Server functions reach the local backend through `context.getBase44()` exactly as they reach Base44 in production.
+
+## Deploy
+
+A TanStack Start build is a Cloudflare Worker, deployed by the commit it was built from. Commit, then:
+
+```bash
+base44 deploy -y --build --git-hash $(git rev-parse HEAD)
+```
+
+This pushes the entities in `base44/entities/`, builds the app, uploads it and publishes it. The command prints the app's URL.
+
+## Structure
+
+```
+base44/
+├── config.jsonc            # Project settings (name, visibility, site commands)
+└── entities/task.jsonc     # The Task data model and its access rules
+src/
+├── routes/                 # One file per page (index.jsx → /), server routes under api/
+│   ├── __root.jsx          # The HTML document and providers
+│   ├── index.jsx           # The task list (loader + mutations)
+│   └── api/tasks.js        # A server route: GET /api/tasks
+├── lib/server-fns.js       # Server functions (createServerFn) the pages call
+├── lib/auth-middleware.js  # context.getBase44(), requireUser / requireUserRoute
+├── start.js                # Applies the Base44 middleware to every request
+├── components/             # App components, shadcn/ui kit in components/ui
+└── index.css               # Design tokens (with tailwind.config.js)
+```
+
+See `AGENTS.md` for the conventions (server code, auth, security, AI features).
+
+## Commands
+
+| Command | Description |
+| --- | --- |
+| `base44 dev` | Local backend + dev server behind one URL |
+| `npm run build` | Build the Worker and static assets |
+| `npm run lint` | Lint |
+| `base44 entities push` | Push entity schemas |
+| `base44 secrets set NAME=value` | Set a secret for server code |
+| `base44 deploy -y --build --git-hash $(git rev-parse HEAD)` | Deploy everything and publish |

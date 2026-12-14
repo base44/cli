@@ -132,6 +132,111 @@ export async function createEntityRoutes(
   const userRouter = createUserRouter(db, logger);
   router.use("/User", userRouter);
 
+  /** The records the caller may read, in `sort` order, with field rules applied. */
+  async function readVisible(
+    collection: Datastore,
+    schema: Entity,
+    currentUser: UserDocument | undefined,
+    query: { q?: unknown; sort?: unknown },
+  ) {
+    const q = typeof query.q === "string" ? query.q : undefined;
+    const sort = typeof query.sort === "string" ? query.sort : undefined;
+    let results = stripInternalFields(
+      await queryEntity(collection, { q, sort }),
+    );
+    if (schema.rls?.read !== undefined && schema.rls.read !== true) {
+      results = results.filter((doc) =>
+        checkRLS(schema.rls!.read, doc, currentUser),
+      );
+    }
+    return results.map((doc) => applyFLS(doc, schema, currentUser, "read"));
+  }
+
+  function sendQueryError(res: Response, error: unknown, route: string): void {
+    if (error instanceof InvalidInputError) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    logger.error(`Error in GET ${route}:`, error);
+    res.status(500).json({ error: "Internal server error" });
+  }
+
+  // `entities.<Name>.count(query)`
+  router.get(
+    "/:entityName/count",
+    withCollection(async (req, res, collection, schema, currentUser) => {
+      try {
+        const visible = await readVisible(
+          collection,
+          schema,
+          currentUser,
+          req.query,
+        );
+        res.json({ count: visible.length });
+      } catch (error) {
+        sendQueryError(res, error, `/${req.params.entityName}/count`);
+      }
+    }),
+  );
+
+  // `list(options)` / `filter(query, options)`: one cursor page. The cursor is
+  // the offset of the next page, opaque to the SDK like the platform's.
+  router.get(
+    "/:entityName/v2/list",
+    withCollection(async (req, res, collection, schema, currentUser) => {
+      try {
+        const { cursor, limit, distinct, fields } = req.query;
+        const offset =
+          typeof cursor === "string" && cursor
+            ? Number.parseInt(Buffer.from(cursor, "base64url").toString(), 10)
+            : 0;
+        if (Number.isNaN(offset) || offset < 0) {
+          throw new InvalidInputError("Invalid cursor");
+        }
+        const pageSize = Math.max(
+          1,
+          Number.parseInt(typeof limit === "string" ? limit : "", 10) || 50,
+        );
+        const visible = await readVisible(
+          collection,
+          schema,
+          currentUser,
+          req.query,
+        );
+        let items: unknown[];
+        if (typeof distinct === "string" && distinct) {
+          items = [
+            ...new Set(
+              visible
+                .map((doc) => (doc as Record<string, unknown>)[distinct])
+                .filter((value) => value !== undefined),
+            ),
+          ].sort((a, b) => String(a).localeCompare(String(b)));
+        } else if (typeof fields === "string" && fields) {
+          const keep = ["id", ...fields.split(",").map((f) => f.trim())];
+          items = visible.map((doc) =>
+            Object.fromEntries(
+              Object.entries(doc).filter(([key]) => keep.includes(key)),
+            ),
+          );
+        } else {
+          items = visible;
+        }
+        const end = offset + pageSize;
+        const hasMore = end < items.length;
+        res.json({
+          items: items.slice(offset, end),
+          next_cursor: hasMore
+            ? Buffer.from(String(end)).toString("base64url")
+            : null,
+          has_more: hasMore,
+        });
+      } catch (error) {
+        sendQueryError(res, error, `/${req.params.entityName}/v2/list`);
+      }
+    }),
+  );
+
   router.get(
     "/:entityName/:id",
     withCollection(async (req, res, collection, schema, currentUser) => {
