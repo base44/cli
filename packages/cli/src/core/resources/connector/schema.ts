@@ -142,7 +142,8 @@ const UpstreamConnectorSchema = z.object({
   integration_type: IntegrationTypeSchema,
   status: ConnectorStatusSchema,
   scopes: z.array(z.string()),
-  user_email: z.string().optional(),
+  // Null for connectors with no stored account (e.g. older Wix connectors).
+  user_email: z.string().nullish(),
 });
 
 export const ListConnectorsResponseSchema = z
@@ -154,7 +155,7 @@ export const ListConnectorsResponseSchema = z
       integrationType: i.integration_type,
       status: i.status,
       scopes: i.scopes,
-      userEmail: i.user_email,
+      userEmail: i.user_email ?? undefined,
     })),
   }));
 
