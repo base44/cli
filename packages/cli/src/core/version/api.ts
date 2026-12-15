@@ -243,6 +243,11 @@ export async function createVersion(
           agent_skills: artifacts.agentSkills,
           emails: artifacts.emails,
           workflows: artifacts.workflows,
+          // Only while BASE44_FILE_BUCKETS is on, and then always — `{}` for
+          // none — so a version never deletes an app's buckets by omission.
+          ...(artifacts.fileBuckets
+            ? { file_buckets: artifacts.fileBuckets }
+            : {}),
           ...(artifacts.routes
             ? { routes: declaredRoutes(artifacts.routes) }
             : {}),

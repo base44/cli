@@ -112,6 +112,12 @@ export interface ArtifactSet {
   /** Each `workflows/<key>.jsonc` as written, parsed, by file key, `{}` when the
    * app has none. Always sent, for the reason `backendBundles` is. */
   workflows: Record<string, unknown>;
+  /** Each `file-buckets/<Name>.jsonc` as written, by bucket name, `{}` when the
+   * app has none. Absent only while `BASE44_FILE_BUCKETS` is off, because the
+   * platform that ships today refuses a field it does not know. On, always
+   * sent: the platform refuses a version silent on buckets for an app that
+   * serves some (409 `file_buckets_undeclared`). */
+  fileBuckets?: Record<string, string>;
   /** The app's routes. Absent when nothing named them and its routes are not
    * files this CLI can read: the platform then has no account of them. */
   routes?: RoutesArtifact;

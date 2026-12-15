@@ -1,6 +1,6 @@
 # Working with Resources
 
-**Keywords:** resource, entity, function, actor, agent, agent skill, connector, push, readAll, deploy, site, tar.gz, deployAll, ProjectData, explicit-delete, mirrored, prune, --force
+**Keywords:** resource, entity, function, actor, agent, agent skill, file bucket, file-buckets, rls, connector, push, readAll, deploy, site, tar.gz, deployAll, ProjectData, explicit-delete, mirrored, prune, --force
 
 Resources are project-specific collections (entities, functions, actors, agents, agent skills, connectors) that can be read from the filesystem and pushed to the Base44 API.
 
@@ -115,6 +115,30 @@ the local checkout.
 ## Agent skills
 
 Agent skills are app-scoped instruction snippets shared across the app's agents. Unlike other resources they are stored as one markdown file per skill under the agent-skills directory (`base44/agent-skills/`, or `agentSkillsDir` in `config.jsonc`): the filename (without `.md`) is the skill name, the frontmatter `description` is the summary, and the body is the instruction text. Agents reference skills by name via `selected_skill_names`; `selected_workspace_skill_ids` (org-shared workspace skills) is not managed here and is passed through pull/push/deploy untouched.
+
+## File buckets (read, not pushed)
+
+A file bucket is a named group of private files with access rules, declared in `base44/file-buckets/<Name>.jsonc`:
+
+```jsonc
+{
+  "name": "Contracts",
+  "rls": {
+    "create": { "user_condition": { "role": "staff" } },
+    "read":   { "created_by_id": "{{user.id}}" }
+  }
+}
+```
+
+`core/resources/file-bucket/` has a `schema.ts` and a `config.ts` but no `api.ts` or `resource.ts`, because the platform has no endpoint that lists, creates, updates or deletes buckets. It reads buckets from source files and records them with a version, so they are not a `Resource<T>`.
+
+- **Which files.** Only `.jsonc` files directly in `file-buckets/` under the config directory. The folder is fixed, not a `*Dir` setting, because the platform's path is fixed. A `.json`, nested or dot file is ignored.
+- **What is checked.** `readAllFileBuckets` checks the shape and nothing else: valid JSONC, only `name` and `rls` at the top level, `rls` holding only `create`, `read`, `update` and `delete`, and `name` equal to the file name. Rule values are `unknown`, because the platform validates rules with its entity-rule validator. Do not add a stricter check here (see [above](#client-side-validation-must-match-server-side-validation)).
+- **Blank files.** A blank file is skipped, not refused. On the platform it means "no bucket by this name".
+- **Raw text.** Each `FileBucket` carries `raw`, the file as written. The versions lane sends that text and not the parsed value, through the same `readFileBucketSources`.
+- **Where they are read.** `readProjectConfig` reads them into `ProjectData.fileBuckets`. Plugins contribute none.
+- **`base44 deploy`** warns that it skips them and pushes nothing. There is no `pull` either. Both need a platform endpoint first, such as `GET`/`PUT`/`DELETE /api/apps/{app_id}/storage/buckets[/{name}]`, mirrored like `agent-skills`.
+- **`base44 dev`** applies no bucket rules. The upload routes accept the platform's coming `bucket` and `data` fields and drop them (a file in a bucket has no folder); the first upload that names a bucket logs one warning.
 
 ## Workflow Module (Read-Only, Not a Resource)
 
