@@ -4,6 +4,7 @@
 
 ### Changed
 
+- `base44 sessions import` takes sessions of up to 250 MB, up from 50 MB. It sends only what Base Code imports (the conversation, pasted images, and the paths and artifacts the tools touched), leaving out tool output and thinking, which are most of a long session, and gzips a session over 50 MB. A session over 50 MB needs a Base44 server with 250 MB support.
 - `base44 sessions import --branch <name>` sends a GitHub branch with the session's work; repeat it for several. A branch that isn't on GitHub fails with a message naming it. The command no longer stops when local work isn't pushed, and `--skip-push-check` is accepted and ignored. When the server answers with a session link, the command prints that instead of the branch link.
 - `base44 exec` loads an SDK released in the last 24 hours instead of Deno's default minimum dependency age silently holding scripts on the previous one. Other npm packages a script imports keep the default.
 

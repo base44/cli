@@ -11,8 +11,15 @@ import {
 } from "@/cli/utils/index.js";
 import { getBase44ApiUrl } from "@/core/config.js";
 import { InvalidInputError } from "@/core/errors.js";
-import { MAX_SESSION_BYTES, uploadSession } from "@/core/session-import/api.js";
-import { collectArtifacts } from "@/core/session-import/artifacts.js";
+import {
+  MAX_SESSION_BYTES,
+  sessionUpload,
+  uploadSession,
+} from "@/core/session-import/api.js";
+import {
+  artifactBudget,
+  collectArtifacts,
+} from "@/core/session-import/artifacts.js";
 import { prepareSessionImages } from "@/core/session-import/images.js";
 import {
   findCurrentSession,
@@ -21,6 +28,7 @@ import {
   parseSessionLink,
   teleportSession,
 } from "@/core/session-import/sessions.js";
+import { slimSession } from "@/core/session-import/slim.js";
 import { readFile } from "@/core/utils/fs.js";
 import { readGitBranch } from "@/core/utils/git.js";
 
@@ -117,9 +125,17 @@ async function importAction(
   const content = await prepareSessionImages(
     await readSession(ctx, link, options),
   );
-  if (content.length > MAX_SESSION_BYTES) {
+  const slim = slimSession(content);
+  if (slim.length > MAX_SESSION_BYTES) {
     throw new InvalidInputError(
-      "This session is over 50 MB and can't be imported.",
+      "This session is over 250 MB and can't be imported.",
+      { hints: [] },
+    );
+  }
+  const upload = sessionUpload(slim);
+  if (artifactBudget(upload) < 0) {
+    throw new InvalidInputError(
+      "This session is too large to upload, even compressed.",
       { hints: [] },
     );
   }
@@ -131,7 +147,10 @@ async function importAction(
 
   if (!options.token) await ensureAuth(ctx);
 
-  const { artifacts, skipped } = await collectArtifacts(content);
+  const { artifacts, skipped } = await collectArtifacts(
+    content,
+    artifactBudget(upload),
+  );
   ctx.log.info("This uploads the full conversation to Base Code.");
   if (artifacts.length) {
     ctx.log.info(
@@ -142,7 +161,7 @@ async function importAction(
     ctx.log.warn(`Not sending ${fileName}: ${reason}.`);
   }
   const imported = await ctx.runTask("Importing session", (updateMessage) =>
-    uploadSession(appId, content, {
+    uploadSession(appId, upload, {
       token: options.token,
       sourceBranch,
       branches,
@@ -201,7 +220,7 @@ export function getSessionsImportCommand(): Command {
         "A claude.ai session address (https://claude.ai/code/session_…)",
       )
       .option("--current", "Import the session this command runs inside")
-      .option("--file <path>", "Import this session file as is")
+      .option("--file <path>", "Import this session file")
       // Accepted so prompts copied before the push check was removed still run.
       .addOption(new Option("--skip-push-check").hideHelp())
       .option(
