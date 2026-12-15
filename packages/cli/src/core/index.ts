@@ -1,5 +1,6 @@
 export * from "./auth/index.js";
 export * from "./clients/index.js";
+export * from "./components/index.js";
 export * from "./config.js";
 export * from "./consts.js";
 export * from "./errors.js";
