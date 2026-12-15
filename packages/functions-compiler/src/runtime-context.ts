@@ -5,6 +5,8 @@ export interface WorkerRuntimeContext {
   fn?: string;
   secrets: Record<string, unknown>;
   workerEnv: Record<string, unknown>;
+  // ctx.props from the dispatcher (the PDS gateway capability rides here).
+  props?: Record<string, unknown>;
   waitUntil(promise: Promise<unknown>): void;
   [key: string]: unknown;
 }

@@ -35,6 +35,10 @@ export function registerPrivateNodeNetRoute(hostname: string, port: number, rout
   privateNodeNetRoutes.set(nodeNetRouteKey(hostname, port), route);
 }
 
+export function privateNodeNetRoute(hostname: string, port: number): PrivateNodeNetRoute | undefined {
+  return privateNodeNetRoutes.get(nodeNetRouteKey(hostname, port));
+}
+
 function parseNodeNetCreateConnectionAddress(args: unknown[]) {
   const [first, second] = args;
   if (first && typeof first === "object") {
@@ -142,6 +146,8 @@ export function buildNodeNetSocket(
   }
 
   const stream = new Duplex({
+    // Like net.Socket: the server ending the connection closes the socket, and drivers act on "close".
+    allowHalfOpen: false,
     read() {
       // Data is pushed from the Cloudflare readable stream below.
     },
