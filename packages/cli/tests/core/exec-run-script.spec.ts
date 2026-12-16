@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../src/core/errors.js";
 import { runScript } from "../../src/core/exec/run-script.js";
@@ -57,7 +58,12 @@ describe("runScript", () => {
         readFileSync(configPath, "utf-8"),
       );
       wrapperContents = readFileSync(args[args.length - 1], "utf-8");
-      const child = new EventEmitter();
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+      });
+      child.stdout.end();
+      child.stderr.end();
       queueMicrotask(() => child.emit("close", 0));
       return child;
     });
@@ -163,6 +169,48 @@ describe("runScript", () => {
     expect(wrapperContents.match(/"npm:@base44\/sdk[^"]*"/g)).toEqual([
       '"npm:@base44/sdk"',
     ]);
+  });
+
+  it("masks the app-user and service tokens in the script's output", async () => {
+    // runScript waits for the write callbacks before it returns.
+    const write = vi
+      .spyOn(process.stdout, "write")
+      .mockImplementation((_chunk, encoding?, callback?) => {
+        (typeof encoding === "function" ? encoding : callback)?.();
+        return true;
+      });
+    spawnMock.mockImplementationOnce(() => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+      });
+      child.stdout.end(
+        "Authorization: 'Bearer remote-token', service: 'service-token'\n",
+      );
+      child.stdout.on("end", () =>
+        queueMicrotask(() => child.emit("close", 0)),
+      );
+      child.stderr.end();
+      return child;
+    });
+
+    try {
+      await runScript({
+        appId: "app-1",
+        code: "console.log(1)",
+        serviceToken: "service-token",
+      });
+
+      // Read before mockRestore, which clears the recorded calls.
+      const written = write.mock.calls
+        .map(([chunk]) => chunk.toString())
+        .join("");
+      expect(written).toBe(
+        "Authorization: 'Bearer [REDACTED]', service: '[REDACTED]'\n",
+      );
+    } finally {
+      write.mockRestore();
+    }
   });
 
   it("pins the SDK import to the given version", async () => {
