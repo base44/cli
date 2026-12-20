@@ -144,47 +144,60 @@ describe("publish command", () => {
     ).toEqual(["daily-digest"]);
   });
 
-  it("says nothing of file buckets while their gate is off", async () => {
-    // Today's platform forbids unknown declare fields: sending one would 422.
-    t.givenEnv({ BASE44_VERSIONS_API: "1" });
-    await t.givenLoggedInWithProject(fixture("publishable-with-file-buckets"));
-    mockPublishApi();
+  for (const command of [
+    ["publish", "--no-build"],
+    ["versions", "create"],
+  ]) {
+    describe(command.join(" "), () => {
+      it("omits file_buckets when disabled", async () => {
+        t.givenEnv({ BASE44_VERSIONS_API: "1", BASE44_FILE_BUCKETS: "0" });
+        await t.givenLoggedInWithProject(
+          fixture("publishable-with-file-buckets"),
+        );
+        mockPublishApi();
 
-    const result = await t.run("publish", "--no-build");
+        const result = await t.run(...command);
 
-    t.expectResult(result).toSucceed();
-    expect(t.api.versionDeclareRequests[0]).not.toHaveProperty("file_buckets");
-  });
+        t.expectResult(result).toSucceed();
+        expect(t.api.versionDeclareRequests[0]).not.toHaveProperty(
+          "file_buckets",
+        );
+      });
 
-  it("declares an app with no file buckets as having none once gated on", async () => {
-    // Not an absent field: the platform refuses a version silent on buckets
-    // for an app that serves some (409 file_buckets_undeclared).
-    t.givenEnv({ BASE44_VERSIONS_API: "1", BASE44_FILE_BUCKETS: "1" });
-    await t.givenLoggedInWithProject(fixture("publishable"));
-    mockPublishApi();
+      it("declares an empty file_buckets map when enabled without buckets", async () => {
+        t.givenEnv({ BASE44_VERSIONS_API: "1", BASE44_FILE_BUCKETS: "1" });
+        await t.givenLoggedInWithProject(fixture("publishable"));
+        mockPublishApi();
 
-    const result = await t.run("publish", "--no-build");
+        const result = await t.run(...command);
 
-    t.expectResult(result).toSucceed();
-    expect(t.api.versionDeclareRequests[0]).toMatchObject({ file_buckets: {} });
-  });
+        t.expectResult(result).toSucceed();
+        expect(t.api.versionDeclareRequests[0]).toHaveProperty(
+          "file_buckets",
+          {},
+        );
+      });
 
-  it("sends each bucket file as written, keyed by bucket name, blank ones included", async () => {
-    t.givenEnv({ BASE44_VERSIONS_API: "1", BASE44_FILE_BUCKETS: "1" });
-    await t.givenLoggedInWithProject(fixture("publishable-with-file-buckets"));
-    mockPublishApi();
+      it("declares raw file_buckets by name, including blank files", async () => {
+        t.givenEnv({ BASE44_VERSIONS_API: "1", BASE44_FILE_BUCKETS: "1" });
+        await t.givenLoggedInWithProject(
+          fixture("publishable-with-file-buckets"),
+        );
+        mockPublishApi();
 
-    const result = await t.run("publish", "--no-build");
+        const result = await t.run(...command);
 
-    t.expectResult(result).toSucceed();
-    const written = await t.readProjectFile(
-      "base44/file-buckets/Contracts.jsonc",
-    );
-    expect(
-      (t.api.versionDeclareRequests[0] as { file_buckets: object })
-        .file_buckets,
-    ).toEqual({ Contracts: written, Retired: "" });
-  });
+        t.expectResult(result).toSucceed();
+        const written = await t.readProjectFile(
+          "base44/file-buckets/Contracts.jsonc",
+        );
+        expect(t.api.versionDeclareRequests[0]).toHaveProperty("file_buckets", {
+          Contracts: written,
+          Retired: "",
+        });
+      });
+    });
+  }
 
   it("declares no routes for an app whose routes it cannot read", async () => {
     // Absent, not empty: an empty list would say the app has no pages.

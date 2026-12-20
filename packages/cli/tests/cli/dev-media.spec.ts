@@ -9,6 +9,7 @@ describe("media in dev", () => {
   let base44: Base44Client;
 
   beforeEach(async () => {
+    t.givenEnv({ BASE44_FILE_BUCKETS: "0" });
     await t.givenLoggedInWithProject(fixture("basic"));
 
     handle = await t.runLive("dev");
@@ -36,8 +37,6 @@ describe("media in dev", () => {
   });
 
   it("accepts the bucket and data upload fields and stores the file as without them", async () => {
-    // The platform's upload is gaining these; locally they are dropped and no
-    // bucket rules are applied.
     const file = new File(["in a bucket"], "contract.txt", {
       type: "text/plain",
     });
@@ -61,6 +60,9 @@ describe("media in dev", () => {
     const { file_url } =
       await base44.integrations.Core.UploadFile(bucketFields);
     expect(file_url).toMatch(/\/media\/.+\.txt$/);
+    expect([...handle.stdout, ...handle.stderr].join("")).not.toContain(
+      'File bucket "Contracts"',
+    );
   });
 
   it("should upload secret file and serve it with token", async () => {

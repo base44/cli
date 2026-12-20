@@ -40,6 +40,7 @@ import { entityResource } from "@/core/resources/entity/index.js";
 import { mergeProjectAndPluginEntities } from "@/core/resources/entity/merge.js";
 import {
   FILE_BUCKETS_DIR,
+  fileBucketsEnabled,
   readAllFileBuckets,
 } from "@/core/resources/file-bucket/index.js";
 import {
@@ -222,7 +223,9 @@ class ProjectConfigReader {
       agentSkillResource.readAll(join(configDir, project.agentSkillsDir)),
       connectorResource.readAll(join(configDir, project.connectorsDir)),
       authConfigResource.readAll(join(configDir, project.authDir)),
-      readAllFileBuckets(join(configDir, FILE_BUCKETS_DIR)),
+      fileBucketsEnabled()
+        ? readAllFileBuckets(join(configDir, FILE_BUCKETS_DIR))
+        : [],
     ]);
 
     return {

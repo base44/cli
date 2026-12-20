@@ -5,6 +5,7 @@ import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { json, Router } from "express";
 import multer from "multer";
 import type { DevLogger } from "@/cli/dev/createDevLogger.js";
+import { fileBucketsEnabled } from "@/core/resources/file-bucket/gate.js";
 
 export function createFileToken(fileUri: string): string {
   return createHash("sha256").update(fileUri).digest("hex");
@@ -47,18 +48,15 @@ export function createIntegrationRoutes(
     },
   });
 
-  // The platform's upload is gaining optional `bucket` and `data` fields
-  // (not shipped yet). They arrive as ordinary form fields, which multer
-  // puts on `req.body` without complaint, and locally they are dropped: the file
-  // is stored and answered exactly as without them. A bucket's access rules are
-  // the platform's to apply, so the first upload that names one says so, once.
-  let bucketWarned = false;
+  // Multer accepts bucket and data fields, but local uploads ignore them.
+  // Warn once per dev server when the app opted into buckets.
+  let warnOnBucket = fileBucketsEnabled();
   const noteBucket = (req: Request) => {
     const bucket: unknown = req.body?.bucket;
-    if (bucketWarned || typeof bucket !== "string" || bucket === "") {
+    if (!warnOnBucket || typeof bucket !== "string" || bucket === "") {
       return;
     }
-    bucketWarned = true;
+    warnOnBucket = false;
     logger.warn(
       `File bucket "${bucket}" named on upload: local development stores the file without its bucket, data or access rules`,
     );

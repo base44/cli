@@ -59,10 +59,34 @@ const base44 = createClient({
 
 (globalThis as any).base44 = base44;
 
+// Never print the error object itself: an SDK error carries the failed
+// request, whose headers hold the access token.
+function describeError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const { status, code } = error as { status?: unknown; code?: unknown };
+  const details = [
+    status !== undefined ? `status ${status}` : "",
+    typeof code === "string" && code ? `code ${code}` : "",
+  ].filter(Boolean);
+  const stack = error.stack ?? `${error.name}: ${error.message}`;
+  return details.length ? `${stack}\n(${details.join(", ")})` : stack;
+}
+
+globalThis.addEventListener("unhandledrejection", (event) => {
+  event.preventDefault();
+  console.error("Unhandled rejection in script:", describeError(event.reason));
+  Deno.exit(1);
+});
+globalThis.addEventListener("error", (event) => {
+  event.preventDefault();
+  console.error("Uncaught error in script:", describeError(event.error));
+  Deno.exit(1);
+});
+
 try {
   await import(scriptPath);
 } catch (error) {
-  console.error("Failed to execute script:", error);
+  console.error("Failed to execute script:", describeError(error));
   Deno.exit(1);
 } finally {
   // Clean up the SDK client (clears analytics heartbeat interval,

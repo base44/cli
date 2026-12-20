@@ -16,6 +16,7 @@ import {
   pushConnectors,
 } from "@/core/resources/connector/index.js";
 import { entityResource } from "@/core/resources/entity/index.js";
+import { fileBucketsEnabled } from "@/core/resources/file-bucket/gate.js";
 import {
   FILE_BUCKETS_DIR,
   pushFileBuckets,
@@ -32,7 +33,6 @@ import {
   publishDeployment,
   workerBuildNeedsGitHashError,
 } from "@/core/site/index.js";
-import { fileBucketsEnabled } from "@/core/version/gate.js";
 
 /**
  * Checks if there are any resources to deploy in the project.

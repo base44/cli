@@ -146,7 +146,7 @@ describe("file buckets: deploy, push and pull", () => {
       expect(captured).toEqual([]);
     });
 
-    it("sends no bucket request with the gate off, and says it skipped them", async () => {
+    it("sends no bucket request with the gate off, and does not read the bucket files", async () => {
       await t.givenLoggedInWithProject(fixture("with-file-buckets"));
       const captured = serveBuckets({ Old: '{ "name": "Old" }' });
       mockConnectorsNone();
@@ -154,9 +154,7 @@ describe("file buckets: deploy, push and pull", () => {
       const result = await t.run("deploy", "-y");
 
       t.expectResult(result).toSucceed();
-      t.expectResult(result).toContain(
-        "Skipping 1 file bucket: `base44 deploy` cannot push file buckets yet",
-      );
+      t.expectResult(result).toNotContain("file bucket");
       t.expectResult(result).toContain("No resources found to deploy");
       expect(captured).toEqual([]);
     });

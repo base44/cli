@@ -26,7 +26,6 @@ import type {
   ConnectorSyncResult,
   StripeSyncResult,
 } from "@/core/resources/connector/index.js";
-import { fileBucketsEnabled } from "@/core/version/gate.js";
 
 interface DeployOptions {
   yes?: boolean;
@@ -47,15 +46,8 @@ export async function deployAction(
 
   const projectData = await readProjectConfig(options.projectRoot);
 
-  // Read (and so checked for shape) either way. With the gate off they are
-  // not pushed, and saying nothing would read as deployed.
-  const pushesFileBuckets = fileBucketsEnabled();
+  // Empty unless BASE44_FILE_BUCKETS is on: with it off no bucket file is read.
   const bucketCount = projectData.fileBuckets.length;
-  if (bucketCount > 0 && !pushesFileBuckets) {
-    log.warn(
-      `Skipping ${bucketCount} file ${bucketCount === 1 ? "bucket" : "buckets"}: \`base44 deploy\` cannot push file buckets yet`,
-    );
-  }
 
   if (!(await hasResourcesToDeploy(projectData))) {
     return {
@@ -103,7 +95,7 @@ export async function deployAction(
   if (authConfig.length > 0) {
     summaryLines.push("  - Auth config");
   }
-  if (pushesFileBuckets && bucketCount > 0) {
+  if (bucketCount > 0) {
     summaryLines.push(
       `  - ${bucketCount} file ${bucketCount === 1 ? "bucket" : "buckets"}`,
     );

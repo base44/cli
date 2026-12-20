@@ -1,6 +1,6 @@
 # Working with Resources
 
-**Keywords:** resource, entity, function, actor, agent, agent skill, file bucket, file-buckets, rls, connector, push, readAll, deploy, site, tar.gz, deployAll, ProjectData, explicit-delete, mirrored, prune, --force
+**Keywords:** resource, entity, function, actor, agent, agent skill, file bucket, file-buckets, BASE44_FILE_BUCKETS, rls, connector, push, readAll, deploy, site, tar.gz, deployAll, ProjectData, explicit-delete, mirrored, prune, --force
 
 Resources are project-specific collections (entities, functions, actors, agents, agent skills, connectors) that can be read from the filesystem and pushed to the Base44 API.
 
@@ -118,7 +118,9 @@ Agent skills are app-scoped instruction snippets shared across the app's agents.
 
 ## File buckets
 
-A file bucket is a named group of private files with access rules, declared in `base44/file-buckets/<Name>.jsonc`:
+Set `BASE44_FILE_BUCKETS=1` or `true` to enable file buckets. With the switch off, the CLI skips bucket files entirely, including validation and warnings.
+
+A file bucket groups private files under access rules. Declare each bucket in `base44/file-buckets/<Name>.jsonc`.
 
 ```jsonc
 {
@@ -130,19 +132,17 @@ A file bucket is a named group of private files with access rules, declared in `
 }
 ```
 
-Everything below that talks to the platform is behind `BASE44_FILE_BUCKETS=1` (`fileBucketsEnabled()` in `core/version/gate.ts`). With it off, buckets are still read and shape-checked, `deploy` warns that it skips them, the `file-buckets` commands are not registered, and no bucket request is sent.
+`core/resources/file-bucket/` is not a `Resource<T>`: push needs the folder to name a refused file, and the versions lane reads the raw sources directly. The switch is `fileBucketsEnabled()` in `core/resources/file-bucket/gate.ts`; with it off, no bucket file is read and no bucket request is sent.
 
-`core/resources/file-bucket/` is not a `Resource<T>`: push needs the folder to name a refused file, and the versions lane reads the raw sources directly.
-
-- **Which files.** Only `.jsonc` files directly in `file-buckets/` under the config directory. The folder is fixed, not a `*Dir` setting, because the platform's path is fixed. A `.json`, nested or dot file is ignored.
+- **Which files.** `readFileBucketSources` in `core/resources/file-bucket/config.ts` reads only `.jsonc` files directly inside the fixed `file-buckets/` directory. The folder is fixed, not a `*Dir` setting, because the platform's path is fixed. A `.json`, nested or dot file is ignored.
 - **What is checked.** `readAllFileBuckets` checks the shape and nothing else: valid JSONC, only `name` and `rls` at the top level, `rls` holding only `create`, `read`, `update` and `delete`, and `name` equal to the file name. Rule values are `unknown`, because the platform validates rules with its entity-rule validator. Do not add a stricter check here (see [above](#client-side-validation-must-match-server-side-validation)).
-- **Blank files.** A blank file is skipped, not refused. On the platform it means "no bucket by this name".
+- **Blank files.** `readAllFileBuckets` skips a blank file rather than refusing it. On the platform it means "no bucket by this name". [Version creation](versions.md#resources-go-up-raw) still sends blank files, from the raw sources.
 - **Raw text.** Each `FileBucket` carries `raw`, the file as written. Push and the versions lane send that text, comments included, never a re-serialised object. Pull writes the platform's `content` back byte for byte.
-- **Where they are read.** `readProjectConfig` reads them into `ProjectData.fileBuckets`. Plugins contribute none.
+- **Where they are read.** With the switch on, `readProjectConfig` reads them into `ProjectData.fileBuckets`; with it off, that list is empty. Plugins contribute none.
 - **API (`api.ts`).** `GET /api/apps/{app_id}/storage/buckets?limit=100&cursor=…` (paged until `next_cursor` is null), `PUT …/storage/buckets/{name}` with `{"content": "<file text>"}`, `DELETE …/storage/buckets/{name}` (200 `{"name", "deleted": true}`). Errors arrive as `{"error": {"code", "message", "details"}}`, which the shared formatter does not read, so `toFileBucketError` maps them: `file_buckets_not_enabled` → `FileBucketsNotEnabledError` (a user error), `invalid_bucket_file` → `ConfigInvalidError` naming the file with the platform's message verbatim, anything else → `ApiError` with the platform's message and code. 503 `file_bucket_not_saved` and 429 are retried by ky (up to 3 times, honouring `Retry-After`, at most a minute per wait). A `DELETE` answering 404 `file_bucket_not_found` counts as done.
-- **`base44 deploy`** (gate on) runs `pushFileBuckets` after auth config and before connectors. Mirrored like agent skills: it `PUT`s each bucket whose text differs from the stored one and `DELETE`s stored buckets the folder no longer has. Deleting a bucket file does not delete its stored files; they fall back to the closed default. An empty local list (no folder, or only blank files) sends nothing and deletes nothing.
-- **`base44 file-buckets push` / `pull`** (gate on). Push is the same sync on its own, with a confirmation (`-y` to skip). Pull lists every bucket and makes the folder match: writes each `content` to `<name>.jsonc` where it differs and deletes bucket files the app does not have. Pull reads only the project settings, so a local bucket file that does not parse does not block the pull that replaces it. Both print JSON under `--json`.
-- **`base44 dev`** applies no bucket rules. The upload routes accept the platform's coming `bucket` and `data` fields and drop them (a file in a bucket has no folder); the first upload that names a bucket logs one warning.
+- **`base44 deploy`** (switch on) runs `pushFileBuckets` after auth config and before connectors. Mirrored like agent skills: it `PUT`s each bucket whose text differs from the stored one and `DELETE`s stored buckets the folder no longer has. Deleting a bucket file does not delete its stored files; they fall back to the closed default. An empty local list (no folder, or only blank files) sends nothing and deletes nothing. With the switch off, deploy says nothing about buckets.
+- **`base44 file-buckets push` / `pull`** (switch on; not registered otherwise). Push is the same sync on its own, with a confirmation (`-y` to skip). Pull lists every bucket and makes the folder match: writes each `content` to `<name>.jsonc` where it differs and deletes bucket files the app does not have. Pull reads only the project settings, so a local bucket file that does not parse does not block the pull that replaces it. Both print JSON under `--json`.
+- **`base44 dev`** ignores the upload fields `bucket` and `data`. With the switch on, it warns once when an upload names a bucket, because local storage applies no bucket rules.
 
 ## Workflow Module (Read-Only, Not a Resource)
 

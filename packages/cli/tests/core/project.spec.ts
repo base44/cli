@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_SITE,
   readProjectConfig,
@@ -289,18 +289,34 @@ describe("readProjectConfig", () => {
     ).rejects.toThrow(/Invalid skill file/);
   });
 
-  it("reads the project's file buckets", async () => {
-    const { fileBuckets } = await readProjectConfig(
-      resolve(FIXTURES_DIR, "with-file-buckets"),
-    );
-    expect(fileBuckets.map((b) => b.name)).toEqual(["Contracts"]);
-    expect(fileBuckets[0].raw).toContain("// Sent to the platform");
-  });
+  describe("file buckets", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
 
-  it("throws on a file bucket with a key the platform refuses", async () => {
-    await expect(
-      readProjectConfig(resolve(FIXTURES_DIR, "invalid-file-bucket")),
-    ).rejects.toThrow(/Invalid file bucket/);
+    it("ignores invalid bucket files by default", async () => {
+      vi.stubEnv("BASE44_FILE_BUCKETS", undefined);
+      const { fileBuckets } = await readProjectConfig(
+        resolve(FIXTURES_DIR, "invalid-file-bucket"),
+      );
+      expect(fileBuckets).toEqual([]);
+    });
+
+    it("reads the project's file buckets when enabled", async () => {
+      vi.stubEnv("BASE44_FILE_BUCKETS", "1");
+      const { fileBuckets } = await readProjectConfig(
+        resolve(FIXTURES_DIR, "with-file-buckets"),
+      );
+      expect(fileBuckets.map((b) => b.name)).toEqual(["Contracts"]);
+      expect(fileBuckets[0].raw).toContain("// Sent to the platform");
+    });
+
+    it("rejects invalid bucket files when enabled", async () => {
+      vi.stubEnv("BASE44_FILE_BUCKETS", "1");
+      await expect(
+        readProjectConfig(resolve(FIXTURES_DIR, "invalid-file-bucket")),
+      ).rejects.toThrow(/Invalid file bucket/);
+    });
   });
 
   it("throws on duplicate agent names", async () => {
