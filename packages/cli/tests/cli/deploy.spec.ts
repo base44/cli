@@ -91,7 +91,18 @@ describe("deploy command (unified)", () => {
     t.expectResult(result).toContain("No resources found to deploy");
   });
 
+  it("ignores file buckets when disabled", async () => {
+    t.givenEnv({ BASE44_FILE_BUCKETS: "0" });
+    await t.givenLoggedInWithProject(fixture("with-file-buckets"));
+
+    const result = await t.run("deploy", "-y");
+
+    t.expectResult(result).toSucceed();
+    t.expectResult(result).toNotContain("file bucket");
+  });
+
   it("says it skips file buckets, which it cannot push", async () => {
+    t.givenEnv({ BASE44_FILE_BUCKETS: "1" });
     await t.givenLoggedInWithProject(fixture("with-file-buckets"));
 
     const result = await t.run("deploy", "-y");

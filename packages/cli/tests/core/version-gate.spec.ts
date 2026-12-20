@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  fileBucketsDeclared,
-  versionsApiEnabled,
-} from "@/core/version/gate.js";
+import { fileBucketsEnabled } from "@/core/resources/file-bucket/gate.js";
+import { versionsApiEnabled } from "@/core/version/gate.js";
 
 describe("versionsApiEnabled", () => {
   it("is off unless the env var says otherwise", () => {
@@ -24,21 +22,19 @@ describe("versionsApiEnabled", () => {
   });
 });
 
-describe("fileBucketsDeclared", () => {
+describe("fileBucketsEnabled", () => {
   it("is off unless the env var says otherwise", () => {
-    // Today's platform forbids unknown declare fields, so on by default would
-    // fail every publish with a 422.
-    expect(fileBucketsDeclared({})).toBe(false);
-    expect(fileBucketsDeclared({ BASE44_FILE_BUCKETS: "0" })).toBe(false);
-    expect(fileBucketsDeclared({ BASE44_FILE_BUCKETS: "yes" })).toBe(false);
+    expect(fileBucketsEnabled({})).toBe(false);
+    expect(fileBucketsEnabled({ BASE44_FILE_BUCKETS: "0" })).toBe(false);
+    expect(fileBucketsEnabled({ BASE44_FILE_BUCKETS: "yes" })).toBe(false);
   });
 
   it("takes the same two values the versions gate takes", () => {
-    expect(fileBucketsDeclared({ BASE44_FILE_BUCKETS: "1" })).toBe(true);
-    expect(fileBucketsDeclared({ BASE44_FILE_BUCKETS: "true" })).toBe(true);
+    expect(fileBucketsEnabled({ BASE44_FILE_BUCKETS: "1" })).toBe(true);
+    expect(fileBucketsEnabled({ BASE44_FILE_BUCKETS: "true" })).toBe(true);
   });
 
   it("is not turned on by the versions gate", () => {
-    expect(fileBucketsDeclared({ BASE44_VERSIONS_API: "1" })).toBe(false);
+    expect(fileBucketsEnabled({ BASE44_VERSIONS_API: "1" })).toBe(false);
   });
 });
