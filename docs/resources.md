@@ -24,7 +24,7 @@ Every resource falls into one of two groups, by what happens to a remote item th
 | Group | Resources | `deploy` | Removal |
 |---|---|---|---|
 | **Explicit-delete** | functions, actors, connectors | Adds and updates; never removes | `functions deploy --force`, `actors delete`, `connectors push --force` |
-| **Mirrored** | entities, agents, agent skills | Makes the remote match the folder | Delete the local file, then `deploy` or `<resource> push` |
+| **Mirrored** | entities, agents, agent skills, file buckets (gated) | Makes the remote match the folder | Delete the local file, then `deploy` or `<resource> push` |
 
 In both groups an empty local list removes nothing, even with `--force`. Put a new resource in the explicit-delete group when its remote copy holds something the folder can't restore (credentials, a Stripe sandbox, durable storage) or when it can be created outside the folder.
 
@@ -132,11 +132,17 @@ A file bucket groups private files under access rules. Declare each bucket in `b
 }
 ```
 
-- `readFileBucketSources` in `core/resources/file-bucket/config.ts` reads only `.jsonc` files directly inside the fixed `file-buckets/` directory. It ignores hidden files and nested directories.
-- [Version creation](versions.md#resources-go-up-raw) uses these raw sources, including blank files. The platform validates the declaration.
-- `readProjectConfig` uses `readAllFileBuckets` to populate `ProjectData.fileBuckets`. It skips blank files and plugin buckets. It checks that `name` matches the file stem and accepts only `name` and optional `rls`. The allowed rules are `create`, `read`, `update` and `delete`. The platform validates the rule values.
-- `base44 deploy` warns that it skips buckets. The CLI has no separate bucket push or pull operation.
-- `base44 dev` ignores the upload fields `bucket` and `data`. It warns once when an upload names a bucket because local storage applies no bucket rules.
+`core/resources/file-bucket/` is not a `Resource<T>`: push needs the folder to name a refused file, and the versions lane reads the raw sources directly. The switch is `fileBucketsEnabled()` in `core/resources/file-bucket/gate.ts`; with it off, no bucket file is read and no bucket request is sent.
+
+- **Which files.** `readFileBucketSources` in `core/resources/file-bucket/config.ts` reads only `.jsonc` files directly inside the fixed `file-buckets/` directory. The folder is fixed, not a `*Dir` setting, because the platform's path is fixed. A `.json`, nested or dot file is ignored.
+- **What is checked.** `readAllFileBuckets` checks the shape and nothing else: valid JSONC, only `name` and `rls` at the top level, `rls` holding only `create`, `read`, `update` and `delete`, and `name` equal to the file name. Rule values are `unknown`, because the platform validates rules with its entity-rule validator. Do not add a stricter check here (see [above](#client-side-validation-must-match-server-side-validation)).
+- **Blank files.** `readAllFileBuckets` skips a blank file rather than refusing it. On the platform it means "no bucket by this name". [Version creation](versions.md#resources-go-up-raw) still sends blank files, from the raw sources.
+- **Rule comparison.** Push and pull compare parsed definitions like agent schemas. Comment, whitespace and key order changes alone leave both copies untouched. For new or changed rules, push sends the local JSONC and pull writes the returned content as received. CLI-owned apps store parsed rules, so a new pull there receives formatted JSON. Version creation still sends each raw file.
+- **Where they are read.** With the switch on, `readProjectConfig` reads them into `ProjectData.fileBuckets`; with it off, that list is empty. Plugins contribute none.
+- **API (`api.ts`).** `GET /api/apps/{app_id}/storage/buckets?limit=100&cursor=…` (paged until `next_cursor` is null), `PUT …/storage/buckets/{name}` with `{"content": "<file text>"}`, `DELETE …/storage/buckets/{name}` (200 `{"name", "deleted": true}`). Errors arrive as `{"error": {"code", "message", "details"}}`, which the shared formatter does not read, so `toFileBucketError` maps them: `file_buckets_not_enabled` → `FileBucketsNotEnabledError` (a user error), `invalid_bucket_file` → `ConfigInvalidError` naming the file with the platform's message verbatim, anything else → `ApiError` with the platform's message and code. 503 `file_bucket_not_saved` and 429 are retried by ky (up to 3 times, honouring `Retry-After`, at most a minute per wait). A `DELETE` answering 404 `file_bucket_not_found` counts as done.
+- **`base44 deploy`** (switch on) runs `pushFileBuckets` after auth config and before connectors. Mirrored like agent skills: it `PUT`s each bucket whose definition differs from the stored one and `DELETE`s stored buckets the folder no longer has. Deleting a bucket file does not delete its stored files; they fall back to the closed default. An empty local list (no folder, or only blank files) sends nothing and deletes nothing. With the switch off, deploy says nothing about buckets.
+- **`base44 file-buckets push` / `pull`** (switch on; not registered otherwise). Push is the same sync on its own, with a confirmation (`-y` to skip). Pull lists every bucket and makes the folder match: writes each `content` to `<name>.jsonc` where it differs and deletes bucket files the app does not have. Pull reads only the project settings, so a local bucket file that does not parse does not block the pull that replaces it. Both print JSON under `--json`.
+- **`base44 dev`** ignores the upload fields `bucket` and `data`. With the switch on, it warns once when an upload names a bucket, because local storage applies no bucket rules.
 
 ## Workflow Module (Read-Only, Not a Resource)
 
@@ -207,8 +213,9 @@ What it deploys (in order):
 5. Agent skills (via `agentSkillResource.push()`)
 6. Agents (via `agentResource.push()`)
 7. Auth config (via `authConfigResource.push()`)
-8. Connectors (via `pushConnectors()`, which only adds and updates; see [explicit-delete](#removing-remote-items-explicit-delete-vs-mirrored)) -- may return OAuth redirect URLs. A connector that fails to sync fails the deploy with `ResourceDeploymentError`, but only after the site has shipped
-9. Site (if `site.outputDirectory` is configured) — the legacy tar.gz upload. The deployments-API transport is not reachable from here; see [deployments.md](deployments.md).
+8. File buckets (via `pushFileBuckets()`), only with `BASE44_FILE_BUCKETS=1`; see [File buckets](#file-buckets)
+9. Connectors (via `pushConnectors()`, which only adds and updates; see [explicit-delete](#removing-remote-items-explicit-delete-vs-mirrored)) -- may return OAuth redirect URLs. A connector that fails to sync fails the deploy with `ResourceDeploymentError`, but only after the site has shipped
+10. Site (if `site.outputDirectory` is configured) — the legacy tar.gz upload. The deployments-API transport is not reachable from here; see [deployments.md](deployments.md).
 
 Function and actor batches collect each item's result. `deployAll()` must inspect
 those results: any failure raises `ResourceDeploymentError` before the next stage.
