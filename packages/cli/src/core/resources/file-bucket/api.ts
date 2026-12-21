@@ -8,6 +8,7 @@ import {
   FileBucketsNotEnabledError,
   SchemaValidationError,
 } from "@/core/errors.js";
+import { sameBucketDefinition } from "./config.js";
 import type {
   FileBucket,
   RemoteFileBucket,
@@ -185,7 +186,7 @@ function isFileBucketNotFound(error: Error): boolean {
 
 /**
  * Make the app's buckets match the project's, like agent skills: send each
- * bucket whose text differs from the stored one, then delete stored buckets the
+ * bucket whose definition differs from the stored one, then delete stored buckets the
  * project no longer has.
  *
  * An empty list sends nothing and deletes nothing, so a project with no
@@ -214,7 +215,7 @@ export async function pushFileBuckets(
 
   for (const bucket of buckets) {
     const prev = remoteByName.get(bucket.name);
-    if (prev && prev.content === bucket.raw) {
+    if (prev && sameBucketDefinition(prev.content, bucket.raw)) {
       continue;
     }
     await putFileBucket(

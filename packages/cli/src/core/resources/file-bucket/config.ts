@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { globby } from "globby";
 import JSON5 from "json5";
 import { CONFIG_FILE_EXTENSION } from "@/core/consts.js";
@@ -95,11 +96,18 @@ export async function readAllFileBuckets(dir: string): Promise<FileBucket[]> {
     }));
 }
 
-/**
- * Make the folder match the app's buckets, like agent skills: write each
- * bucket's `content` exactly as received to `<name>.jsonc` where the file
- * differs, and delete bucket files the app does not have.
- */
+/** Like agent schemas, compare the parsed definitions. Stored rules can lose source comments. */
+export function sameBucketDefinition(left: string, right: string): boolean {
+  if (left === right) return true;
+  try {
+    return isDeepStrictEqual(JSON5.parse(left), JSON5.parse(right));
+  } catch {
+    // A valid copy can still replace malformed source on the other side.
+    return false;
+  }
+}
+
+/** Keep local formatting for identical rules. Write changed files as received. */
 export async function writeFileBuckets(
   dir: string,
   remote: RemoteFileBucket[],
@@ -117,7 +125,8 @@ export async function writeFileBuckets(
 
   const written: string[] = [];
   for (const bucket of remote) {
-    if (existing.get(bucket.name) === bucket.content) {
+    const local = existing.get(bucket.name);
+    if (local !== undefined && sameBucketDefinition(local, bucket.content)) {
       continue;
     }
     await writeFile(join(dir, `${bucket.name}${SUFFIX}`), bucket.content);

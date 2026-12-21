@@ -1,11 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type express from "express";
+import JSON5 from "json5";
 import { describe, expect, it } from "vitest";
 import { fixture, setupCLITests } from "./testkit/index.js";
 
 /**
- * The contract (base44-dev/apper#49240): `GET/PUT/DELETE
+ * The contract (base44-dev/apper#58824): `GET/PUT/DELETE
  * /api/apps/{app_id}/storage/buckets[/{name}]`, file text sent and received as
  * written, errors as `{"error": {"code", "message", "details"}}`.
  */
@@ -264,6 +265,26 @@ describe("file buckets: deploy, push and pull", () => {
         deleted: ["Old"],
       });
     });
+  });
+
+  it("keeps local comments and skips a push when the store formats the same rules", async () => {
+    t.givenEnv({ BASE44_FILE_BUCKETS: "1" });
+    await t.givenLoggedInWithProject(fixture("with-file-buckets"));
+    const local = await contractsSource();
+    const { name, rls } = JSON5.parse(local);
+    const captured = serveBuckets({
+      Contracts: JSON.stringify({ rls, name }, null, 2),
+    });
+
+    const push = await t.run("file-buckets", "push", "-y");
+    const pull = await t.run("file-buckets", "pull");
+
+    t.expectResult(push).toSucceed();
+    t.expectResult(pull).toSucceed();
+    expect(captured.map((request) => request.method)).toEqual(["GET", "GET"]);
+    expect(await t.readProjectFile("base44/file-buckets/Contracts.jsonc")).toBe(
+      local,
+    );
   });
 
   describe("base44 file-buckets pull", () => {
