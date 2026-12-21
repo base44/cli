@@ -46,6 +46,15 @@ export async function deployAction(
 
   const projectData = await readProjectConfig(options.projectRoot);
 
+  // Read (and so checked for shape), but the platform has no endpoint that
+  // takes them outside a version, so saying nothing would read as deployed.
+  const bucketCount = projectData.fileBuckets.length;
+  if (bucketCount > 0) {
+    log.warn(
+      `Skipping ${bucketCount} file ${bucketCount === 1 ? "bucket" : "buckets"}: \`base44 deploy\` cannot push file buckets yet`,
+    );
+  }
+
   if (!(await hasResourcesToDeploy(projectData))) {
     return {
       outroMessage: "No resources found to deploy",

@@ -144,6 +144,61 @@ describe("publish command", () => {
     ).toEqual(["daily-digest"]);
   });
 
+  for (const command of [
+    ["publish", "--no-build"],
+    ["versions", "create"],
+  ]) {
+    describe(command.join(" "), () => {
+      it("omits file_buckets when disabled", async () => {
+        t.givenEnv({ BASE44_VERSIONS_API: "1", BASE44_FILE_BUCKETS: "0" });
+        await t.givenLoggedInWithProject(
+          fixture("publishable-with-file-buckets"),
+        );
+        mockPublishApi();
+
+        const result = await t.run(...command);
+
+        t.expectResult(result).toSucceed();
+        expect(t.api.versionDeclareRequests[0]).not.toHaveProperty(
+          "file_buckets",
+        );
+      });
+
+      it("declares an empty file_buckets map when enabled without buckets", async () => {
+        t.givenEnv({ BASE44_VERSIONS_API: "1", BASE44_FILE_BUCKETS: "1" });
+        await t.givenLoggedInWithProject(fixture("publishable"));
+        mockPublishApi();
+
+        const result = await t.run(...command);
+
+        t.expectResult(result).toSucceed();
+        expect(t.api.versionDeclareRequests[0]).toHaveProperty(
+          "file_buckets",
+          {},
+        );
+      });
+
+      it("declares raw file_buckets by name, including blank files", async () => {
+        t.givenEnv({ BASE44_VERSIONS_API: "1", BASE44_FILE_BUCKETS: "1" });
+        await t.givenLoggedInWithProject(
+          fixture("publishable-with-file-buckets"),
+        );
+        mockPublishApi();
+
+        const result = await t.run(...command);
+
+        t.expectResult(result).toSucceed();
+        const written = await t.readProjectFile(
+          "base44/file-buckets/Contracts.jsonc",
+        );
+        expect(t.api.versionDeclareRequests[0]).toHaveProperty("file_buckets", {
+          Contracts: written,
+          Retired: "",
+        });
+      });
+    });
+  }
+
   it("declares no routes for an app whose routes it cannot read", async () => {
     // Absent, not empty: an empty list would say the app has no pages.
     t.givenEnv({ BASE44_VERSIONS_API: "1" });

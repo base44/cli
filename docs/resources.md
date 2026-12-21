@@ -1,6 +1,6 @@
 # Working with Resources
 
-**Keywords:** resource, entity, function, actor, agent, agent skill, connector, push, readAll, deploy, site, tar.gz, deployAll, ProjectData, explicit-delete, mirrored, prune, --force
+**Keywords:** resource, entity, function, actor, agent, agent skill, file bucket, file-buckets, BASE44_FILE_BUCKETS, rls, connector, push, readAll, deploy, site, tar.gz, deployAll, ProjectData, explicit-delete, mirrored, prune, --force
 
 Resources are project-specific collections (entities, functions, actors, agents, agent skills, connectors) that can be read from the filesystem and pushed to the Base44 API.
 
@@ -115,6 +115,28 @@ the local checkout.
 ## Agent skills
 
 Agent skills are app-scoped instruction snippets shared across the app's agents. Unlike other resources they are stored as one markdown file per skill under the agent-skills directory (`base44/agent-skills/`, or `agentSkillsDir` in `config.jsonc`): the filename (without `.md`) is the skill name, the frontmatter `description` is the summary, and the body is the instruction text. Agents reference skills by name via `selected_skill_names`; `selected_workspace_skill_ids` (org-shared workspace skills) is not managed here and is passed through pull/push/deploy untouched.
+
+## File buckets
+
+Set `BASE44_FILE_BUCKETS=1` or `true` to enable file buckets. With the switch off, the CLI skips bucket files entirely, including validation and warnings.
+
+A file bucket groups private files under access rules. Declare each bucket in `base44/file-buckets/<Name>.jsonc`.
+
+```jsonc
+{
+  "name": "Contracts",
+  "rls": {
+    "create": { "user_condition": { "role": "staff" } },
+    "read":   { "created_by_id": "{{user.id}}" }
+  }
+}
+```
+
+- `readFileBucketSources` in `core/resources/file-bucket/config.ts` reads only `.jsonc` files directly inside the fixed `file-buckets/` directory. It ignores hidden files and nested directories.
+- [Version creation](versions.md#resources-go-up-raw) uses these raw sources, including blank files. The platform validates the declaration.
+- `readProjectConfig` uses `readAllFileBuckets` to populate `ProjectData.fileBuckets`. It skips blank files and plugin buckets. It checks that `name` matches the file stem and accepts only `name` and optional `rls`. The allowed rules are `create`, `read`, `update` and `delete`. The platform validates the rule values.
+- `base44 deploy` warns that it skips buckets. The CLI has no separate bucket push or pull operation.
+- `base44 dev` ignores the upload fields `bucket` and `data`. It warns once when an upload names a bucket because local storage applies no bucket rules.
 
 ## Workflow Module (Read-Only, Not a Resource)
 

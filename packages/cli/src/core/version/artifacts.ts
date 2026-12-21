@@ -7,6 +7,11 @@ import {
 } from "@/core/consts.js";
 import { InvalidInputError } from "@/core/errors.js";
 import type { BuildTarget } from "@/core/project/target.js";
+import {
+  FILE_BUCKETS_DIR,
+  fileBucketsEnabled,
+  readFileBucketSources,
+} from "@/core/resources/file-bucket/index.js";
 import type { FullStackBuild } from "@/core/site/full-stack.js";
 import { resolveFullStackBuild } from "@/core/site/full-stack.js";
 import { describeBuildOutput } from "@/core/site/manifest.js";
@@ -335,6 +340,15 @@ export async function collectArtifacts(
       compileActors(join(target.configDir, target.actorsDir)),
     ),
     ...(await collectResources(target.configDir, target)),
+    // As written, through the same reader `readProjectConfig` uses, so the two
+    // cannot disagree about which files are buckets. The platform validates them.
+    ...(fileBucketsEnabled()
+      ? {
+          fileBuckets: await readFileBucketSources(
+            join(target.configDir, FILE_BUCKETS_DIR),
+          ),
+        }
+      : {}),
     ...(routes ? { routes } : {}),
     ...(sourceMaps ? { sourceMaps } : {}),
   };

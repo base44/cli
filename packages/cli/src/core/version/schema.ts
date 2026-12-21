@@ -112,6 +112,9 @@ export interface ArtifactSet {
   /** Each `workflows/<key>.jsonc` as written, parsed, by file key, `{}` when the
    * app has none. Always sent, for the reason `backendBundles` is. */
   workflows: Record<string, unknown>;
+  /** Raw text of each `file-buckets/<Name>.jsonc`, keyed by name. Disabled
+   * builds omit this field. Enabled builds send `{}` when there are no buckets. */
+  fileBuckets?: Record<string, string>;
   /** The app's routes. Absent when nothing named them and its routes are not
    * files this CLI can read: the platform then has no account of them. */
   routes?: RoutesArtifact;
