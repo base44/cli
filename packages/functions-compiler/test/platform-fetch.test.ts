@@ -73,11 +73,19 @@ describe("createPlatformFetch", () => {
     ]);
   });
 
-  it("keeps a private source host on its existing route", async () => {
-    const { routedFetch } = routed({
-      BASE44_PRIVATE_DATA_SOURCES: JSON.stringify([{ host: "BUCKET.example.com." }]),
-    });
-    expect(await (await routedFetch(URL_BIN, { method: "HEAD" })).text()).toBe("ordinary");
+  it.each([
+    ["BUCKET.example.com.", URL_BIN],
+    ["2001:0db8:0000:0:0:0:0:0001", "https://[2001:db8::1]/file.bin"],
+    ["münchen.example", "https://xn--mnchen-3ya.example/file.bin"],
+  ])("keeps private source %s off both forwarding bindings", async (host, url) => {
+    const env = { BASE44_PRIVATE_DATA_SOURCES: JSON.stringify([{ host }]) };
+    const { routedFetch } = routed(env);
+    const outbound = createRequestScopedStaticEgressFetch(routedFetch, () => ({
+      ...env, STATIC_EGRESS: { fetch: async () => new Response("dedicated") },
+      BASE44_STATIC_EGRESS_ENABLED: "1",
+    }));
+    expect(await (await outbound(url, { method: "HEAD" })).text()).toBe("ordinary");
+    expect(await (await routedFetch(url, { headers: { Range: "bytes=1-3" } })).text()).toBe("ordinary");
   });
 
   it("does not pass the activated private source manifest to app code or route the host through either binding", async () => {

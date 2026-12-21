@@ -75,11 +75,21 @@ export function isPrivateSource(hostname: string | null, env: Record<string, unk
     if (!isArray(entries)) return false;
     for (let i = 0; i < entries.length; i++) {
       const host = entries[i]?.host;
-      if (typeof host === "string" && normalizeHostname(host) === hostname) return true;
+      if (typeof host === "string" && privateSourceHostname(host) === hostname) return true;
     }
     return false;
   } catch {
     return false;
+  }
+}
+
+// Manifest hosts can be Unicode or uncompressed IPv6. Match the URL parser used by fetch.
+function privateSourceHostname(host: string): string {
+  const authority = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  try {
+    return normalizeHostname(new URL(`https://${authority}`).hostname);
+  } catch {
+    return normalizeHostname(host);
   }
 }
 

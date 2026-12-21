@@ -139,9 +139,9 @@ describe("actor bundling via base44:runtime/actors", () => {
         "static:field.example.com",
         "static:constructor.example.com",
       ]);
-      expect(staticHosts).toEqual([
-        "field.example.com",
+      expect(staticHosts.sort()).toEqual([
         "constructor.example.com",
+        "field.example.com",
       ]);
     } finally {
       await mf.dispose();
