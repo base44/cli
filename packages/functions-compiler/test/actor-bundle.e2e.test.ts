@@ -48,12 +48,12 @@ describe("actor bundling via base44:runtime/actors", () => {
     expect(module.length).toBeGreaterThan(0);
   });
 
-  it("installs static egress before an Actor captures fetch at module scope", async () => {
+  it.each(["static", "platform"])("installs %s egress before an Actor captures fetch at module scope", async (route) => {
     const src = [
       'import { Actor } from "base44:runtime/actors";',
       "const capturedFetch = fetch;",
       "export default class GameRoom extends Actor {",
-      '  fetch() { return capturedFetch("https://captured.example.com/check"); }',
+      '  fetch() { return capturedFetch("https://captured.example.com/check", { headers: { Range: "bytes=0-9" } }); }',
       "  handleConnect() {}",
       "  handleMessage() {}",
       "  handleTick() {}",
@@ -67,8 +67,9 @@ describe("actor bundling via base44:runtime/actors", () => {
       compatibilityDate: WFP_COMPAT_DATE,
       compatibilityFlags: ["nodejs_compat"],
       durableObjects: { GameRoom: "GameRoom" },
-      bindings: { BASE44_STATIC_EGRESS_ENABLED: "1" },
+      bindings: { BASE44_STATIC_EGRESS_ENABLED: route === "static" ? "1" : "0" },
       serviceBindings: {
+        BASE44_PLATFORM_FETCH: async (request) => new Response("platform:" + request.headers.get("range")),
         STATIC_EGRESS: async (request) => {
           const hostname = new URL(request.url).hostname;
           staticHosts.push(hostname);
@@ -84,8 +85,8 @@ describe("actor bundling via base44:runtime/actors", () => {
         "http://localhost/parties/GameRoom/room-a",
       );
       expect(response.status).toBe(200);
-      expect(await response.text()).toBe("static:captured.example.com");
-      expect(staticHosts).toEqual(["captured.example.com"]);
+      expect(await response.text()).toBe(route === "static" ? "static:captured.example.com" : "platform:bytes=0-9");
+      expect(staticHosts).toEqual(route === "static" ? ["captured.example.com"] : []);
     } finally {
       await mf.dispose();
     }

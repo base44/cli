@@ -246,6 +246,25 @@ setLogSink((level, event, fields) => myLogger[level](event, fields));
 
 Without a sink, `logEvent` writes the Datadog-shaped JSON line it always has.
 
+## Fetch routing
+
+Function and Actor entries wrap `fetch` before app code runs. Dedicated static
+egress has first choice. For other destinations the wrapper uses a request-scoped
+`BASE44_PLATFORM_FETCH` service binding for HEAD, Range, and explicit
+`cache: "no-store"`. Ordinary requests, private source hosts and Workers without
+the binding keep their native fetch path. Private data source adapters still use
+their own bindings. Direct TCP is unchanged.
+
+In an [untrusted dispatch namespace](https://developers.cloudflare.com/cloudflare-for-platforms/workers-for-platforms/reference/limits/#cf-object),
+the edge cache can turn HEAD into GET or drop Range even on a no-store request.
+The bound Worker runs outside the namespace in the same account and fetches
+with caching disabled and caller `cf` options cleared.
+
+The wrapper passes through manual redirects. It follows same-origin redirects
+for up to 20 hops and rejects cross-origin redirects to avoid forwarding cookies
+and custom credentials. It refuses to replay a consumed request body. Release
+the compiler and CLI separately and rebuild existing Workers to use this path.
+
 ## Static-egress TCP runtime
 
 Compiled functions expose `staticEgress` from `base44:runtime`:
@@ -353,7 +372,7 @@ them, and the compiler closes both for every function and actor:
 | `src/bundler.ts` | Single-function and combined-app compilation, error attribution |
 | `src/deno-bundle.ts`, `src/esbuild/` | esbuild execution and the resolver/virtual-module plugins |
 | `src/worker-entry.ts`, `src/actor-compat.ts` | Generated worker entry and the Actor wrapper |
-| `src/shim/`, `src/static-egress.ts` | Shim sources — esbuild inputs for `build:shim`, never imported |
+| `src/shim/`, `src/platform-fetch.ts`, `src/static-egress.ts` | Shim sources — esbuild inputs for `build:shim`, never imported |
 | `src/runtime/`, `src/runtime-context.ts`, `src/private-data-sources/` | Compile-time assets read as **text** and injected into the user bundle |
 
 The compile-time assets must stay TypeScript: the virtual plugins load them
@@ -375,7 +394,7 @@ whether it compiles or not.
 **Do not reformat an asset.** Their text goes into the user's bundle, so
 whitespace is part of the emitted worker bytes — running Biome over
 `src/shim/`, `src/private-data-sources/`, `src/runtime/`, `runtime-context.ts`,
-`static-egress.ts`, `static-egress-tcp.ts`, `static-egress-tcp-core.mjs`
+`platform-fetch.ts`, `static-egress.ts`, `static-egress-tcp.ts`, `static-egress-tcp-core.mjs`
 or `static-egress-marker.ts` changes what every compiled
 function hashes to. `biome.json` excludes those paths for that reason. The
 `test/` directory is likewise held byte-identical to apper's copy until that
