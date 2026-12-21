@@ -1,5 +1,6 @@
 import { chmod, mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { execa } from "execa";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setupCLITests } from "./testkit/index.js";
@@ -30,10 +31,21 @@ const claudeLines = (cwd: string, text: string) =>
     .map((line) => JSON.stringify(line))
     .join("\n")}\n`;
 
+const codexMessage = (text: string) =>
+  `${JSON.stringify({
+    type: "response_item",
+    payload: {
+      type: "message",
+      role: "user",
+      content: [{ type: "input_text", text }],
+    },
+  })}\n`;
+
 interface Upload {
   authorization?: string;
   idempotencyKey?: string;
   body: string;
+  raw?: Buffer;
 }
 
 describe("sessions import command", () => {
@@ -55,6 +67,7 @@ describe("sessions import command", () => {
         authorization: req.headers.authorization,
         idempotencyKey: req.headers["idempotency-key"] as string | undefined,
         body: (req.body as Buffer).toString("utf8"),
+        raw: req.body as Buffer,
       });
       res.status(status).json(body);
     });
@@ -114,16 +127,16 @@ describe("sessions import command", () => {
       `${JSON.stringify({ type: "session_meta", payload: { cwd } })}\n`;
     await plant(
       ".codex/sessions/2026/10/20/rollout-old.jsonl",
-      `${meta(home())}{"note":"older"}\n`,
+      `${meta(home())}${codexMessage("older")}`,
     );
     await new Promise((resolve) => setTimeout(resolve, 20));
     await plant(
       ".codex/sessions/2026/10/21/rollout-new.jsonl",
-      `${meta(home())}{"note":"newest"}\n`,
+      `${meta(home())}${codexMessage("newest")}`,
     );
     await plant(
       ".codex/sessions/2026/10/22/rollout-elsewhere.jsonl",
-      `${meta("/elsewhere")}{"note":"other folder"}\n`,
+      `${meta("/elsewhere")}${codexMessage("other folder")}`,
     );
     mockUpload(200, { ...SUCCESS, source: "codex" });
 
@@ -145,11 +158,11 @@ describe("sessions import command", () => {
   it("imports the Codex session named by CODEX_THREAD_ID", async () => {
     await plant(
       ".codex/sessions/2026/10/25/rollout-2026-10-25T15-41-21-thread-a.jsonl",
-      '{"note":"this thread"}\n',
+      codexMessage("this thread"),
     );
     await plant(
       ".codex/sessions/2026/10/25/rollout-2026-10-25T15-42-00-thread-b.jsonl",
-      '{"note":"other thread"}\n',
+      codexMessage("other thread"),
     );
     t.givenEnv({ CODEX_THREAD_ID: "thread-a" });
     mockUpload(200, { ...SUCCESS, source: "codex" });
@@ -555,27 +568,6 @@ describe("sessions import command", () => {
     expect(uploads[0]?.authorization).not.toBe(`Bearer ${TOKEN}`);
   });
 
-  it("refuses a file over 50 MB before uploading", async () => {
-    const file = await plant("big.jsonl", "x".repeat(50 * 1024 * 1024 + 1));
-
-    const result = await t.run(
-      "sessions",
-      "import",
-      "--file",
-      file,
-      "--app-id",
-      APP_ID,
-      "--token",
-      TOKEN,
-    );
-
-    t.expectResult(result).toFail();
-    t.expectResult(result).toContain(
-      "This session is over 50 MB and can't be imported.",
-    );
-    expect(uploads).toHaveLength(0);
-  });
-
   const importFile = (file: string) =>
     t.run(
       "sessions",
@@ -587,6 +579,42 @@ describe("sessions import command", () => {
       "--token",
       TOKEN,
     );
+
+  it("sends only what Base Code imports, gzipped once it's over 50 MB", async () => {
+    const typed = "Add coupon codes ".repeat(4 * 1024 * 1024);
+    const file = await plant(
+      "big.jsonl",
+      [
+        { type: "user", message: { role: "user", content: typed } },
+        {
+          type: "assistant",
+          message: {
+            role: "assistant",
+            content: [
+              { type: "thinking", thinking: "private reasoning" },
+              { type: "text", text: "Done" },
+            ],
+          },
+        },
+      ]
+        .map((line) => JSON.stringify(line))
+        .join("\n"),
+    );
+    mockUpload();
+
+    t.expectResult(await importFile(file)).toSucceed();
+
+    const raw = uploads[0]?.raw as Buffer;
+    const boundary = raw.subarray(0, raw.indexOf("\r\n"));
+    const start = raw.indexOf(Buffer.from([0x1f, 0x8b]));
+    const session = gunzipSync(
+      raw.subarray(start, raw.indexOf(boundary, start) - 2),
+    ).toString("utf8");
+    expect(raw.length).toBeLessThan(1024 * 1024);
+    expect(session).toContain(typed);
+    expect(session).toContain("Done");
+    expect(session).not.toContain("private reasoning");
+  });
 
   it("uploads pasted images but not the ones the agent's tools produced", async () => {
     const image = (data: string) => ({
@@ -640,7 +668,7 @@ describe("sessions import command", () => {
     t.expectResult(await importFile(file)).toSucceed();
 
     expect(uploads[0]?.body).toContain("UEFTVEVE");
-    expect(uploads[0]?.body).toContain('"tool_use_id":"t1"');
+    expect(uploads[0]?.body).not.toContain("tool_result");
     expect(uploads[0]?.body).not.toContain("VE9PTA==");
   });
 
