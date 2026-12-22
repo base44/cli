@@ -37,12 +37,18 @@ interface SourceMapPut {
  * Each signed upload with the map it was signed for, paired by BUNDLE, which is
  * a map's whole address. Says nothing: why a map was left out depends on the
  * lane, so each lane words its own warnings from `leftOut` and `undeclared`.
+ *
+ * A map the server marks `stored` is paired but not put: the platform already
+ * has its bytes, so it was accepted, not left out.
  */
 export function pairSourceMapUploads(
   maps: SourceMapArtifact[] | undefined,
   uploads: SourceMapUpload[],
 ): {
+  /** The maps to upload. */
   puts: SourceMapPut[];
+  /** Declared maps the server signed, and already has: paired, never put. */
+  stored: SourceMapPut[];
   /** Declared maps the server signed no upload for. */
   leftOut: number;
   /** Bundles the server signed an upload for that no declared map names. */
@@ -50,6 +56,7 @@ export function pairSourceMapUploads(
 } {
   const mapsByBundle = new Map((maps ?? []).map((map) => [map.bundle, map]));
   const undeclared: string[] = [];
+  const stored: SourceMapPut[] = [];
   const puts = uploads.flatMap((upload) => {
     const map = mapsByBundle.get(upload.bundle);
     if (!map) {
@@ -58,9 +65,18 @@ export function pairSourceMapUploads(
     }
     // Once each: a repeated bundle would PUT the same bytes twice.
     mapsByBundle.delete(upload.bundle);
+    if (upload.stored) {
+      stored.push({ upload, map });
+      return [];
+    }
     return [{ upload, map }];
   });
-  return { puts, leftOut: (maps?.length ?? 0) - puts.length, undeclared };
+  return {
+    puts,
+    stored,
+    leftOut: (maps?.length ?? 0) - puts.length - stored.length,
+    undeclared,
+  };
 }
 
 /** The server's mistake, never a reason to refuse a build. */
@@ -82,7 +98,7 @@ export async function uploadSourceMaps(
     deadlineMs?: number;
     onWarning?: (message: string) => void;
     /** Each map that landed, so a progress count never claims a missing one. */
-    onUploaded?: () => void;
+    onUploaded?: (put: SourceMapPut) => void;
   },
 ): Promise<number> {
   const { deadlineMs = SOURCE_MAP_UPLOAD_DEADLINE_MS, onWarning } = options;
@@ -99,7 +115,7 @@ export async function uploadSourceMaps(
         const outcome = await putSourceMap(put, deadline.signal);
         if (outcome === "landed") {
           landed++;
-          options.onUploaded?.();
+          options.onUploaded?.(put);
         } else if (outcome === "dropped") {
           dropped++;
         } else {

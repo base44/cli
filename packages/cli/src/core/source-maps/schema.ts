@@ -36,6 +36,9 @@ export const SourceMapUploadSchema = z
     content_type: z.string(),
     content_length: z.number(),
     checksum_sha256: z.string(),
+    /** The app already has this map's bytes, so it needs no PUT. Only a
+     * version's declare sends it; absent means false. */
+    stored: z.boolean().optional().default(false),
   })
   .transform((upload) => ({
     bundle: upload.bundle,
@@ -43,6 +46,7 @@ export const SourceMapUploadSchema = z
     contentType: upload.content_type,
     contentLength: upload.content_length,
     checksumSha256: upload.checksum_sha256,
+    stored: upload.stored,
   }));
 
 export type SourceMapUpload = z.infer<typeof SourceMapUploadSchema>;

@@ -20,8 +20,8 @@ import type {
   ArtifactFile,
   ArtifactSet,
   BackendBundleArtifact,
+  CreatedVersion,
   CreateVersionProgress,
-  CreateVersionResponse,
   EnvironmentResponse,
   RoutesArtifact,
   WorkerModuleArtifact,
@@ -214,7 +214,7 @@ export async function createVersion(
     /** Hears a source map that did not upload, which fails nothing. */
     onWarning?: (message: string) => void;
   } = {},
-): Promise<CreateVersionResponse> {
+): Promise<CreatedVersion> {
   const declared = parse(
     DeclareVersionResponseSchema,
     await (
@@ -264,6 +264,7 @@ export async function createVersion(
     ).json(),
     "declare",
   );
+  const uploadStartedAt = performance.now();
 
   // Paired by POSITION, in the order the server signed them: assets and modules
   // are separate namespaces, so the two may share a path. Each bundle's module
@@ -278,8 +279,10 @@ export async function createVersion(
 
   // Paired by BUNDLE. This server refuses a declaration with a field it
   // predates, so one that signed nothing did take the maps, and refused them.
+  // A map it already stores is signed too, and is neither put nor left out.
   const {
     puts: mapUploads,
+    stored: storedMaps,
     leftOut,
     undeclared,
   } = pairSourceMapUploads(artifacts.sourceMaps, declared.sourceMapUploads);
@@ -293,10 +296,6 @@ export async function createVersion(
       `${leftOut} of ${artifacts.sourceMaps?.length} source maps were not accepted (too large, past the build's allowance, or a Worker version's), so their bundles have no map.`,
     );
   }
-
-  options.progress?.onDeclared?.({
-    fileCount: slotCount + mapUploads.length,
-  });
 
   if (declared.uploads.length !== slotCount) {
     throw new InternalError(
@@ -323,16 +322,30 @@ export async function createVersion(
     );
   }
 
-  const totalFiles = declared.uploads.length + mapUploads.length;
+  // Every slot is signed, a stored one too, so the checks above hold either
+  // way. A slot the app already has gets no PUT — finalize accepts it with
+  // nothing staged — and the progress counts only what actually goes up.
+  const puts = declared.uploads.flatMap((upload, index) =>
+    upload.stored ? [] : [{ upload, index }],
+  );
+  const totalFiles = puts.length + mapUploads.length;
+  options.progress?.onDeclared?.({ fileCount: totalFiles });
+  const stored = [
+    ...declared.uploads.filter((upload) => upload.stored),
+    ...storedMaps.map(({ upload }) => upload),
+  ];
   let uploadedFiles = 0;
-  const uploaded = () => {
+  let bytesUploaded = 0;
+  const uploaded = (contentLength: number) => {
     uploadedFiles++;
+    bytesUploaded += contentLength;
     options.progress?.onUpload?.({ uploadedFiles, totalFiles });
   };
 
   const concurrency = options.concurrency ?? DEFAULT_VERSION_UPLOAD_CONCURRENCY;
-  const tasks: Array<() => Promise<void>> = [
-    ...declared.uploads.map((upload, index) => async () => {
+  await pMap(
+    puts,
+    async ({ upload, index }) => {
       if (index < declaredFiles.length) {
         await putPresigned(upload, declaredFiles[index].absolutePath);
       } else if (index < actorsAt) {
@@ -346,20 +359,31 @@ export async function createVersion(
           artifacts.actors[index - actorsAt].module,
         );
       }
-      uploaded();
-    }),
-  ];
-  await pMap(tasks, (task) => task(), { concurrency });
+      uploaded(upload.contentLength);
+    },
+    { concurrency },
+  );
   // After everything the version needs, at the same concurrency, and within a
   // deadline of their own, so a slow pipe can never cost the publish. A map is
   // counted only when it landed.
   await uploadSourceMaps(mapUploads, {
     concurrency,
     onWarning: options.onWarning,
-    onUploaded: uploaded,
+    onUploaded: ({ upload }) => uploaded(upload.contentLength),
   });
+  // Taken before finalize, so the time is the upload phase alone.
+  const uploadStats = {
+    filesUploaded: uploadedFiles,
+    filesStored: stored.length,
+    bytesUploaded,
+    bytesStored: stored.reduce(
+      (sum, { contentLength }) => sum + contentLength,
+      0,
+    ),
+    durationMs: Math.round(performance.now() - uploadStartedAt),
+  };
 
-  return parse(
+  const created = parse(
     CreateVersionResponseSchema,
     await (
       await post(
@@ -370,6 +394,7 @@ export async function createVersion(
     ).json(),
     "create version",
   );
+  return { ...created, upload: uploadStats };
 }
 
 /**

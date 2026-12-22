@@ -339,12 +339,13 @@ describe("pairSourceMapUploads", () => {
     size: MAP.length,
     digest: sha256(MAP),
   });
-  const upload = (bundle: string) => ({
+  const upload = (bundle: string, stored = false) => ({
     bundle,
     url: `https://s3.example/${bundle}`,
     contentType: "application/x-base44-source-map",
     contentLength: MAP.length,
     checksumSha256: "c2lnbmVk",
+    stored,
   });
 
   it("pairs by bundle, once each, and reports what it could not pair", () => {
@@ -365,9 +366,21 @@ describe("pairSourceMapUploads", () => {
   it("leaves every map out when nothing was signed", () => {
     expect(pairSourceMapUploads([map("assets/app.js")], [])).toEqual({
       puts: [],
+      stored: [],
       leftOut: 1,
       undeclared: [],
     });
+  });
+
+  it("puts no map the server already stores, and never counts it as left out", () => {
+    const paired = pairSourceMapUploads(
+      [map("assets/app.js"), map("assets/vendor.js"), map("assets/gone.js")],
+      [upload("assets/app.js", true), upload("assets/vendor.js")],
+    );
+
+    expect(paired.puts.map((p) => p.map.bundle)).toEqual(["assets/vendor.js"]);
+    expect(paired.stored.map((p) => p.map.bundle)).toEqual(["assets/app.js"]);
+    expect(paired.leftOut).toBe(1);
   });
 });
 
@@ -389,6 +402,7 @@ describe("uploadSourceMaps", () => {
       contentType: "application/x-base44-source-map",
       contentLength,
       checksumSha256: "c2lnbmVk",
+      stored: false,
     },
   });
 

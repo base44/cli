@@ -16,9 +16,9 @@ function sha256(content: string | Uint8Array): string {
 describe("publish command", () => {
   const t = setupCLITests();
 
-  const mockPublishApi = () => {
+  const mockPublishApi = (options: { storedDigests?: string[] } = {}) => {
     t.api
-      .mockVersionDeclare(SESSION)
+      .mockVersionDeclare(SESSION, options)
       .mockPresignedUpload("/index.html")
       .mockPresignedUpload("/assets/app.js")
       .mockVersionFinalize({ version_id: "ver-1", manifest_hash: "sha256:abc" })
@@ -259,6 +259,42 @@ describe("publish command", () => {
     ).toBe(INDEX);
   });
 
+  for (const command of [
+    ["publish", "--no-build"],
+    ["versions", "create"],
+  ]) {
+    it(`${command.join(" ")} uploads only the files the platform does not already store`, async () => {
+      // Every slot is still signed, so the rest still pair by position: the
+      // first slot is skipped, and the second still gets its own bytes.
+      t.givenEnv({ BASE44_VERSIONS_API: "1" });
+      await t.givenLoggedInWithProject(fixture("publishable"));
+      mockPublishApi({ storedDigests: [sha256(APP_JS)] });
+
+      const result = await t.run(...command);
+
+      t.expectResult(result).toSucceed();
+      expect(
+        t.api.presignedUploadRequests.map((u) => ({
+          path: u.path,
+          data: u.data.toString(),
+        })),
+      ).toEqual([{ path: "/index.html", data: INDEX }]);
+    });
+  }
+
+  it("records the version with no upload at all when the platform stores every file", async () => {
+    // Finalize accepts a stored slot with nothing staged.
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    mockPublishApi({ storedDigests: [sha256(APP_JS), sha256(INDEX)] });
+
+    const result = await t.run("publish", "--no-build", "--json");
+
+    t.expectResult(result).toSucceed();
+    expect(t.api.presignedUploadRequests).toEqual([]);
+    expect(JSON.parse(result.stdout)).toMatchObject({ versionId: "ver-1" });
+  });
+
   it("names the environment in the path and the version in the body", async () => {
     // Everything else — the app, the principal, env vars — is the platform's to
     // resolve, and there is deliberately no field for any of them.
@@ -291,6 +327,36 @@ describe("publish command", () => {
       versionId: "ver-1",
       manifestHash: "sha256:abc",
       deploymentId: "dep-1",
+      upload: {
+        filesUploaded: 2,
+        filesStored: 0,
+        bytesUploaded: APP_JS.length + INDEX.length,
+        bytesStored: 0,
+        durationMs: expect.any(Number),
+      },
+    });
+  });
+
+  it("versions create emits the version and what its upload moved in the --json envelope", async () => {
+    // The build sandbox reads this document: versionId and manifestHash as
+    // before, and the upload split by what was put and what was stored.
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    mockPublishApi({ storedDigests: [sha256(APP_JS)] });
+
+    const result = await t.run("versions", "create", "--json");
+
+    t.expectResult(result).toSucceed();
+    expect(JSON.parse(result.stdout)).toEqual({
+      versionId: "ver-1",
+      manifestHash: "sha256:abc",
+      upload: {
+        filesUploaded: 1,
+        filesStored: 1,
+        bytesUploaded: INDEX.length,
+        bytesStored: APP_JS.length,
+        durationMs: expect.any(Number),
+      },
     });
   });
 
@@ -870,7 +936,9 @@ describe("publish command, for a build with private source maps", () => {
     );
   };
 
-  const mockPublishApi = (options: { leaveOutSourceMaps?: string[] } = {}) =>
+  const mockPublishApi = (
+    options: { leaveOutSourceMaps?: string[]; storedDigests?: string[] } = {},
+  ) =>
     t.api
       .mockVersionDeclare(SESSION, options)
       .mockPresignedUpload("/index.html")
@@ -937,6 +1005,23 @@ describe("publish command, for a build with private source maps", () => {
     t.expectResult(result).toSucceed();
     // Said, as a count: otherwise a later unmapped error has no visible cause.
     t.expectResult(result).toContain("1 of 1 source maps were not accepted");
+    expect(t.api.presignedUploadRequests.map((u) => u.path).sort()).toEqual([
+      "/assets/app.js",
+      "/index.html",
+    ]);
+  });
+
+  it("uploads no map the platform already stores, and does not call it left out", async () => {
+    // Signed, so accepted: the platform has its bytes and wants none.
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    await givenSourceMaps(MANIFEST);
+    mockPublishApi({ storedDigests: [sha256(MAP)] });
+
+    const result = await t.run("publish", "--no-build");
+
+    t.expectResult(result).toSucceed();
+    t.expectResult(result).toNotContain("not accepted");
     expect(t.api.presignedUploadRequests.map((u) => u.path).sort()).toEqual([
       "/assets/app.js",
       "/index.html",

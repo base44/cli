@@ -938,11 +938,17 @@ export class TestAPIServer {
    * Declared `source_maps` are each signed a PUT at `/presigned/source-maps/<bundle>`,
    * except the bundles in `options.leaveOutSourceMaps` — what the server does
    * with a map it drops, or records as too large or omitted.
+   *
+   * A file or map whose digest is in `options.storedDigests` is still signed,
+   * and marked `stored: true`: the platform keeps each file once per app under
+   * its sha256, so what it already has is a matter of bytes, not of path.
    */
   mockVersionDeclare(
     sessionId: string,
-    options: { leaveOutSourceMaps?: string[] } = {},
+    options: { leaveOutSourceMaps?: string[]; storedDigests?: string[] } = {},
   ): this {
+    const stored = (digest: string) =>
+      options.storedDigests?.includes(digest) ? { stored: true } : {};
     this.pendingRoutes.push({
       method: "POST",
       path: `/api/apps/${this.appId}/versions`,
@@ -987,6 +993,7 @@ export class TestAPIServer {
               file.digest.replace("sha256:", ""),
               "hex",
             ).toString("base64"),
+            ...stored(file.digest),
           })),
           ...(body.source_maps
             ? {
@@ -1004,6 +1011,7 @@ export class TestAPIServer {
                       map.digest.replace("sha256:", ""),
                       "hex",
                     ).toString("base64"),
+                    ...stored(map.digest),
                   })),
               }
             : {}),
