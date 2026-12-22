@@ -327,6 +327,36 @@ describe("publish command", () => {
       versionId: "ver-1",
       manifestHash: "sha256:abc",
       deploymentId: "dep-1",
+      upload: {
+        filesUploaded: 2,
+        filesStored: 0,
+        bytesUploaded: APP_JS.length + INDEX.length,
+        bytesStored: 0,
+        durationMs: expect.any(Number),
+      },
+    });
+  });
+
+  it("versions create emits the version and what its upload moved in the --json envelope", async () => {
+    // The build sandbox reads this document: versionId and manifestHash as
+    // before, and the upload split by what was put and what was stored.
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    mockPublishApi({ storedDigests: [sha256(APP_JS)] });
+
+    const result = await t.run("versions", "create", "--json");
+
+    t.expectResult(result).toSucceed();
+    expect(JSON.parse(result.stdout)).toEqual({
+      versionId: "ver-1",
+      manifestHash: "sha256:abc",
+      upload: {
+        filesUploaded: 1,
+        filesStored: 1,
+        bytesUploaded: INDEX.length,
+        bytesStored: APP_JS.length,
+        durationMs: expect.any(Number),
+      },
     });
   });
 

@@ -366,7 +366,7 @@ describe("pairSourceMapUploads", () => {
   it("leaves every map out when nothing was signed", () => {
     expect(pairSourceMapUploads([map("assets/app.js")], [])).toEqual({
       puts: [],
-      stored: 0,
+      stored: [],
       leftOut: 1,
       undeclared: [],
     });
@@ -379,7 +379,7 @@ describe("pairSourceMapUploads", () => {
     );
 
     expect(paired.puts.map((p) => p.map.bundle)).toEqual(["assets/vendor.js"]);
-    expect(paired.stored).toBe(1);
+    expect(paired.stored.map((p) => p.map.bundle)).toEqual(["assets/app.js"]);
     expect(paired.leftOut).toBe(1);
   });
 });

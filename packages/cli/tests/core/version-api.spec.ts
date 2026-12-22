@@ -164,10 +164,10 @@ describe("createVersion", () => {
     size: 4,
     digest: `sha256:${bundle}.map`,
   });
-  const signed = (stored: boolean) => ({
+  const signed = (stored: boolean, contentLength = 4) => ({
     url: "https://s3.example/signed",
     content_type: "application/octet-stream",
-    content_length: 4,
+    content_length: contentLength,
     checksum_sha256: "c2lnbmVk",
     ...(stored ? { stored: true } : {}),
   });
@@ -198,14 +198,14 @@ describe("createVersion", () => {
         : {
             session_id: "sess-1",
             // Every slot still signed, in order; the app already has a.js and
-            // its map.
+            // its map. b.js.map's length is its file's, which is checked.
             uploads: [
-              { path: "a.js", ...signed(true) },
-              { path: "b.js", ...signed(false) },
+              { path: "a.js", ...signed(true, 100) },
+              { path: "b.js", ...signed(false, 20) },
             ],
             source_map_uploads: [
-              { bundle: "a.js", ...signed(true) },
-              { bundle: "b.js", ...signed(false) },
+              { bundle: "a.js", ...signed(true, 30) },
+              { bundle: "b.js", ...signed(false, 4) },
             ],
           };
       return new Response(JSON.stringify(body), {
@@ -244,6 +244,50 @@ describe("createVersion", () => {
     expect(progress).toEqual(["1/2", "2/2"]);
     // A stored map was accepted, not left out.
     expect(warnings).toEqual([]);
+  });
+
+  it("reports what it put and what was stored, by the signed lengths", async () => {
+    const created = await createVersion(artifacts());
+
+    expect(created).toEqual({
+      versionId: "ver-1",
+      manifestHash: "sha256:abc",
+      upload: {
+        filesUploaded: 2,
+        filesStored: 2,
+        bytesUploaded: 24,
+        bytesStored: 130,
+        durationMs: expect.any(Number),
+      },
+    });
+  });
+
+  it("times the upload phase, from the declare response to finalize", async () => {
+    vi.mocked(putPresigned).mockImplementationOnce(
+      () => new Promise((resolve) => setTimeout(resolve, 50)),
+    );
+
+    const { upload } = await createVersion(artifacts());
+
+    expect(Number.isInteger(upload.durationMs)).toBe(true);
+    expect(upload.durationMs).toBeGreaterThanOrEqual(40);
+  });
+
+  it("counts a map that did not land as neither uploaded nor stored", async () => {
+    vi.mocked(putPresignedBody).mockRejectedValueOnce(new Error("expired"));
+    const warnings: string[] = [];
+
+    const { upload } = await createVersion(artifacts(), {
+      onWarning: (message) => warnings.push(message),
+    });
+
+    expect(upload).toMatchObject({
+      filesUploaded: 1,
+      filesStored: 2,
+      bytesUploaded: 20,
+      bytesStored: 130,
+    });
+    expect(warnings.join("\n")).toContain("did not upload");
   });
 
   it("puts every file for a server that never says what it stores", async () => {

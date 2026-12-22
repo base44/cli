@@ -1,6 +1,6 @@
 # Versions
 
-**Keywords:** versions, publish, runtime secrets, --runtime-secrets, blob_pull, secrets mode, source maps, source_maps, source_map_uploads, .base44/source-maps, deployment, rollback, artifact set, sha256, digest, staged upload, presigned, x-amz-checksum-sha256, stored, already stored, skip upload, dedupe, entities, agents, mcp config, agent skills, email templates, workflows, file buckets, file_buckets, BASE44_FILE_BUCKETS, routes, routes file, TanStack routes, backend functions, backend_bundles, actors, Durable Objects, functions-compiler, shards, raw payloads, provenance, commit, idempotency key, step, BASE44_VERSIONS_API, env gate, build sandbox
+**Keywords:** versions, publish, runtime secrets, --runtime-secrets, blob_pull, secrets mode, source maps, source_maps, source_map_uploads, .base44/source-maps, deployment, rollback, artifact set, sha256, digest, staged upload, presigned, x-amz-checksum-sha256, stored, already stored, skip upload, dedupe, upload stats, filesUploaded, filesStored, bytesUploaded, bytesStored, durationMs, entities, agents, mcp config, agent skills, email templates, workflows, file buckets, file_buckets, BASE44_FILE_BUCKETS, routes, routes file, TanStack routes, backend functions, backend_bundles, actors, Durable Objects, functions-compiler, shards, raw payloads, provenance, commit, idempotency key, step, BASE44_VERSIONS_API, env gate, build sandbox
 
 A **version** is one immutable thing a build produced — every frontend file, plus the entity, agent and workflow payloads the app declares. A **deployment** is a version made live at an environment. Recording one and serving one are separate acts, which is what makes a rollback a deploy of an older version rather than a second code path.
 
@@ -40,6 +40,14 @@ Nothing else is the caller's to say: the app comes from the credential, and so d
 The platform stores each file once per app, under its sha256. Each `uploads` entry and each `source_map_uploads` entry can carry `stored: true`, which means the app already has those bytes. `createVersion` skips the PUT for that slot, and finalize accepts the slot with nothing staged. A stored slot is still signed and still holds its place, so the count check and the order checks run unchanged. Progress (`onDeclared`'s `fileCount`, `onUpload`'s `totalFiles`) counts only the files that actually upload, so a build where nothing changed reports 0.
 
 `stored` is optional, and absent means false. A server from before the field never sends it, so every file uploads, as before. The CLI only reads the field, so it works with either server. The `site deploy` lane's server never sends it.
+
+`createVersion` returns what the upload moved beside the version, as `upload`, and `versions create --json` and `publish --json` print it after their existing fields:
+
+```json
+"upload": { "filesUploaded": 3, "filesStored": 140, "bytesUploaded": 81920, "bytesStored": 4194304, "durationMs": 1830 }
+```
+
+Each signed slot and each signed source map counts once: in `filesUploaded` if it was PUT and landed, or in `filesStored` if the platform marked it `stored`. A source map that failed, or was dropped at the 60s map deadline, is in neither, and neither is a map the platform left out, since it was never signed. Bytes are the signed `content_length`s. `durationMs` runs from the declare response to the finalize request, map uploads included, so it is the upload phase alone, with declare and finalize excluded.
 
 ## An app with a server of its own
 
@@ -213,3 +221,5 @@ base44 publish --no-build --json \          # the key exists only for this one
 ```
 
 Two execs because the key now carries publish authority and the build is code the repo controls, so the key is minted only after the build finishes and revoked on the way out. `--no-build` is what keeps it one build rather than two.
+
+`versions create --json` takes the place of `publish` when the platform deploys the version itself. The build sandbox reads the last JSON document on stdout for `versionId` and `manifestHash`, and `upload` for the upload's own counts and time — see [Files the platform already stores](#files-the-platform-already-stores).

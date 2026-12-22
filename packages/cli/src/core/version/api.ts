@@ -20,8 +20,8 @@ import type {
   ArtifactFile,
   ArtifactSet,
   BackendBundleArtifact,
+  CreatedVersion,
   CreateVersionProgress,
-  CreateVersionResponse,
   EnvironmentResponse,
   RoutesArtifact,
   WorkerModuleArtifact,
@@ -214,7 +214,7 @@ export async function createVersion(
     /** Hears a source map that did not upload, which fails nothing. */
     onWarning?: (message: string) => void;
   } = {},
-): Promise<CreateVersionResponse> {
+): Promise<CreatedVersion> {
   const declared = parse(
     DeclareVersionResponseSchema,
     await (
@@ -264,6 +264,7 @@ export async function createVersion(
     ).json(),
     "declare",
   );
+  const uploadStartedAt = performance.now();
 
   // Paired by POSITION, in the order the server signed them: assets and modules
   // are separate namespaces, so the two may share a path. Each bundle's module
@@ -281,6 +282,7 @@ export async function createVersion(
   // A map it already stores is signed too, and is neither put nor left out.
   const {
     puts: mapUploads,
+    stored: storedMaps,
     leftOut,
     undeclared,
   } = pairSourceMapUploads(artifacts.sourceMaps, declared.sourceMapUploads);
@@ -328,9 +330,15 @@ export async function createVersion(
   );
   const totalFiles = puts.length + mapUploads.length;
   options.progress?.onDeclared?.({ fileCount: totalFiles });
+  const stored = [
+    ...declared.uploads.filter((upload) => upload.stored),
+    ...storedMaps.map(({ upload }) => upload),
+  ];
   let uploadedFiles = 0;
-  const uploaded = () => {
+  let bytesUploaded = 0;
+  const uploaded = (contentLength: number) => {
     uploadedFiles++;
+    bytesUploaded += contentLength;
     options.progress?.onUpload?.({ uploadedFiles, totalFiles });
   };
 
@@ -351,7 +359,7 @@ export async function createVersion(
           artifacts.actors[index - actorsAt].module,
         );
       }
-      uploaded();
+      uploaded(upload.contentLength);
     },
     { concurrency },
   );
@@ -361,10 +369,21 @@ export async function createVersion(
   await uploadSourceMaps(mapUploads, {
     concurrency,
     onWarning: options.onWarning,
-    onUploaded: uploaded,
+    onUploaded: ({ upload }) => uploaded(upload.contentLength),
   });
+  // Taken before finalize, so the time is the upload phase alone.
+  const uploadStats = {
+    filesUploaded: uploadedFiles,
+    filesStored: stored.length,
+    bytesUploaded,
+    bytesStored: stored.reduce(
+      (sum, { contentLength }) => sum + contentLength,
+      0,
+    ),
+    durationMs: Math.round(performance.now() - uploadStartedAt),
+  };
 
-  return parse(
+  const created = parse(
     CreateVersionResponseSchema,
     await (
       await post(
@@ -375,6 +394,7 @@ export async function createVersion(
     ).json(),
     "create version",
   );
+  return { ...created, upload: uploadStats };
 }
 
 /**

@@ -214,6 +214,23 @@ export const CreateVersionResponseSchema = z
 
 export type CreateVersionResponse = z.infer<typeof CreateVersionResponseSchema>;
 
+/**
+ * What the upload phase moved, for the caller's logs. Every signed slot and
+ * source map is in exactly one count: PUT and landed, or marked `stored` by the
+ * platform. A source map that failed or was dropped at its deadline is in
+ * neither. Bytes are the signed `content_length`s.
+ */
+export interface UploadStats {
+  filesUploaded: number;
+  filesStored: number;
+  bytesUploaded: number;
+  bytesStored: number;
+  /** From the declare response to the finalize request, maps included. */
+  durationMs: number;
+}
+
+export type CreatedVersion = CreateVersionResponse & { upload: UploadStats };
+
 export const EnvironmentResponseSchema = z
   .object({
     name: z.string(),
