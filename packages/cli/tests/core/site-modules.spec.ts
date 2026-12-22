@@ -88,6 +88,27 @@ describe("collectModules", () => {
     );
   });
 
+  it("never collects a file the caller excludes, even with upload_source_maps", async () => {
+    // A Worker directory that is the project root walks into the private
+    // source maps, which are never modules.
+    const mapsDir = join(configDir, ".base44", "source-maps");
+    await mkdir(mapsDir, { recursive: true });
+    await writeFile(join(configDir, "index.js"), "export default {};");
+    await writeFile(join(configDir, "index.js.map"), "{}");
+    await writeFile(join(mapsDir, "app.js.map"), "{}");
+    await writeFile(join(mapsDir, "app.js"), "1");
+
+    const modules = await collectModules(
+      makeConfig({ uploadSourceMaps: true }),
+      { exclude: (absolutePath) => absolutePath.startsWith(mapsDir) },
+    );
+
+    expect(modules.map((m) => m.name).sort()).toEqual([
+      "index.js",
+      "index.js.map",
+    ]);
+  });
+
   it("skips modules under the assets directory when it is inside the config dir", async () => {
     await writeFile(join(configDir, "index.js"), "export default {};");
     await mkdir(join(configDir, "client"));

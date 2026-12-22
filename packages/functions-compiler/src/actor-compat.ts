@@ -296,6 +296,19 @@ export function actorRequestToRoom(request, actorName, room, verified) {
     body: verified.body,
   });
 }
+
+const LOCATION_HINTS = new Set(["wnam", "enam", "sam", "weur", "eeur", "apac", "oc", "afr", "me"]);
+
+// Where a new room is created: the actor's optional static locationHint(room), when it
+// names a Cloudflare region. Anything else, a throw included, leaves placement to Cloudflare.
+export function roomLocationHint(actorClass, room) {
+  try {
+    const hint = typeof actorClass.locationHint === "function" ? actorClass.locationHint(room) : undefined;
+    return LOCATION_HINTS.has(hint) ? hint : undefined;
+  } catch {
+    return undefined;
+  }
+}
 `;
 }
 
@@ -323,6 +336,7 @@ import { runWithWorkerEnvironment as _b44Run } from ${JSON.stringify(RUNTIME_CON
 import {
   actorRequestToRoom as _b44ActorRequestToRoom,
   authorizedActorRequest as _b44AuthorizedActorRequest,
+  roomLocationHint as _b44RoomLocationHint,
   verifyActorConnection as _b44VerifyActorConnection,
   verifyActorRequest as _b44VerifyActorRequest,
 } from "./${ACTOR_AUTH_FILENAME}";
@@ -436,7 +450,8 @@ export default {
       }
       const doNs = env["${doClassName}"];
       if (doNs && typeof doNs.idFromName === "function") {
-        const stub = doNs.get(doNs.idFromName(room));
+        const locationHint = _b44RoomLocationHint(Base44UserActor, room);
+        const stub = doNs.get(doNs.idFromName(room), locationHint ? { locationHint } : undefined);
         const req = new Request(actorRequest);
         req.headers.set("x-partykit-room", room);
         req.headers.set("x-partykit-namespace", namespace);

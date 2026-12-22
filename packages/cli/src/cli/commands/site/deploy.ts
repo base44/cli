@@ -104,6 +104,11 @@ async function deployToDeploymentsApi(
           onAssetUpload: ({ uploadedFiles, totalFiles }) => {
             updateMessage(`Uploaded ${uploadedFiles} of ${totalFiles} assets`);
           },
+          onSourceMapUpload: ({ uploadedFiles, totalFiles }) => {
+            updateMessage(
+              `Uploaded ${uploadedFiles} of ${totalFiles} source maps`,
+            );
+          },
           onWorker: ({ moduleCount }) => {
             updateMessage(`Deploying worker (${moduleCount} modules)…`);
           },

@@ -16,9 +16,9 @@ function sha256(content: string | Uint8Array): string {
 describe("publish command", () => {
   const t = setupCLITests();
 
-  const mockPublishApi = () => {
+  const mockPublishApi = (options: { storedDigests?: string[] } = {}) => {
     t.api
-      .mockVersionDeclare(SESSION)
+      .mockVersionDeclare(SESSION, options)
       .mockPresignedUpload("/index.html")
       .mockPresignedUpload("/assets/app.js")
       .mockVersionFinalize({ version_id: "ver-1", manifest_hash: "sha256:abc" })
@@ -108,6 +108,97 @@ describe("publish command", () => {
     expect(t.api.versionDeclareRequests[0]).toMatchObject({ agent_skills: {} });
   });
 
+  it("declares an app with no email templates as having none", async () => {
+    // Not an absent field, for the same reason as the functions above.
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    mockPublishApi();
+
+    const result = await t.run("publish", "--no-build");
+
+    t.expectResult(result).toSucceed();
+    expect(t.api.versionDeclareRequests[0]).toMatchObject({ emails: {} });
+  });
+
+  it("sends the app's workflow files as written, keyed by file name", async () => {
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    mockPublishApi();
+
+    const result = await t.run("publish", "--no-build");
+
+    t.expectResult(result).toSucceed();
+    // `notes.json` beside it is not a workflow: the platform takes `.jsonc` only.
+    expect(t.api.versionDeclareRequests[0]).toMatchObject({
+      workflows: {
+        "daily-digest": {
+          name: "Daily digest",
+          trigger: { config: { trigger_type: "scheduled" } },
+        },
+      },
+    });
+    expect(
+      Object.keys(
+        (t.api.versionDeclareRequests[0] as { workflows: object }).workflows,
+      ),
+    ).toEqual(["daily-digest"]);
+  });
+
+  for (const command of [
+    ["publish", "--no-build"],
+    ["versions", "create"],
+  ]) {
+    describe(command.join(" "), () => {
+      it("omits file_buckets when disabled", async () => {
+        t.givenEnv({ BASE44_VERSIONS_API: "1", BASE44_FILE_BUCKETS: "0" });
+        await t.givenLoggedInWithProject(
+          fixture("publishable-with-file-buckets"),
+        );
+        mockPublishApi();
+
+        const result = await t.run(...command);
+
+        t.expectResult(result).toSucceed();
+        expect(t.api.versionDeclareRequests[0]).not.toHaveProperty(
+          "file_buckets",
+        );
+      });
+
+      it("declares an empty file_buckets map when enabled without buckets", async () => {
+        t.givenEnv({ BASE44_VERSIONS_API: "1", BASE44_FILE_BUCKETS: "1" });
+        await t.givenLoggedInWithProject(fixture("publishable"));
+        mockPublishApi();
+
+        const result = await t.run(...command);
+
+        t.expectResult(result).toSucceed();
+        expect(t.api.versionDeclareRequests[0]).toHaveProperty(
+          "file_buckets",
+          {},
+        );
+      });
+
+      it("declares raw file_buckets by name, including blank files", async () => {
+        t.givenEnv({ BASE44_VERSIONS_API: "1", BASE44_FILE_BUCKETS: "1" });
+        await t.givenLoggedInWithProject(
+          fixture("publishable-with-file-buckets"),
+        );
+        mockPublishApi();
+
+        const result = await t.run(...command);
+
+        t.expectResult(result).toSucceed();
+        const written = await t.readProjectFile(
+          "base44/file-buckets/Contracts.jsonc",
+        );
+        expect(t.api.versionDeclareRequests[0]).toHaveProperty("file_buckets", {
+          Contracts: written,
+          Retired: "",
+        });
+      });
+    });
+  }
+
   it("declares no routes for an app whose routes it cannot read", async () => {
     // Absent, not empty: an empty list would say the app has no pages.
     t.givenEnv({ BASE44_VERSIONS_API: "1" });
@@ -168,6 +259,42 @@ describe("publish command", () => {
     ).toBe(INDEX);
   });
 
+  for (const command of [
+    ["publish", "--no-build"],
+    ["versions", "create"],
+  ]) {
+    it(`${command.join(" ")} uploads only the files the platform does not already store`, async () => {
+      // Every slot is still signed, so the rest still pair by position: the
+      // first slot is skipped, and the second still gets its own bytes.
+      t.givenEnv({ BASE44_VERSIONS_API: "1" });
+      await t.givenLoggedInWithProject(fixture("publishable"));
+      mockPublishApi({ storedDigests: [sha256(APP_JS)] });
+
+      const result = await t.run(...command);
+
+      t.expectResult(result).toSucceed();
+      expect(
+        t.api.presignedUploadRequests.map((u) => ({
+          path: u.path,
+          data: u.data.toString(),
+        })),
+      ).toEqual([{ path: "/index.html", data: INDEX }]);
+    });
+  }
+
+  it("records the version with no upload at all when the platform stores every file", async () => {
+    // Finalize accepts a stored slot with nothing staged.
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    mockPublishApi({ storedDigests: [sha256(APP_JS), sha256(INDEX)] });
+
+    const result = await t.run("publish", "--no-build", "--json");
+
+    t.expectResult(result).toSucceed();
+    expect(t.api.presignedUploadRequests).toEqual([]);
+    expect(JSON.parse(result.stdout)).toMatchObject({ versionId: "ver-1" });
+  });
+
   it("names the environment in the path and the version in the body", async () => {
     // Everything else — the app, the principal, env vars — is the platform's to
     // resolve, and there is deliberately no field for any of them.
@@ -200,6 +327,36 @@ describe("publish command", () => {
       versionId: "ver-1",
       manifestHash: "sha256:abc",
       deploymentId: "dep-1",
+      upload: {
+        filesUploaded: 2,
+        filesStored: 0,
+        bytesUploaded: APP_JS.length + INDEX.length,
+        bytesStored: 0,
+        durationMs: expect.any(Number),
+      },
+    });
+  });
+
+  it("versions create emits the version and what its upload moved in the --json envelope", async () => {
+    // The build sandbox reads this document: versionId and manifestHash as
+    // before, and the upload split by what was put and what was stored.
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    mockPublishApi({ storedDigests: [sha256(APP_JS)] });
+
+    const result = await t.run("versions", "create", "--json");
+
+    t.expectResult(result).toSucceed();
+    expect(JSON.parse(result.stdout)).toEqual({
+      versionId: "ver-1",
+      manifestHash: "sha256:abc",
+      upload: {
+        filesUploaded: 1,
+        filesStored: 1,
+        bytesUploaded: INDEX.length,
+        bytesStored: APP_JS.length,
+        durationMs: expect.any(Number),
+      },
     });
   });
 
@@ -317,6 +474,47 @@ describe.skipIf(process.env.CLI_TEST_RUNNER === "binary")(
         digest: sha256(module ?? ""),
       });
     });
+
+    // Both commands that record a version take the mode, and the module that
+    // uploads is the one the declaration describes.
+    for (const command of [["publish"], ["versions", "create"]]) {
+      it(`${command.join(" ")} compiles for runtime secrets with --runtime-secrets`, async () => {
+        t.givenEnv({ BASE44_VERSIONS_API: "1" });
+        await t.givenLoggedInWithProject(fixture("publishable-with-functions"));
+        mockFunctionsApi();
+
+        const result = await t.run(
+          ...command,
+          ...(command[0] === "publish" ? ["--no-build"] : []),
+          "--runtime-secrets",
+        );
+
+        t.expectResult(result).toSucceed();
+        const declared = t.api.versionDeclareRequests[0] as {
+          backend_bundles: {
+            module: { digest: string };
+            wrapper: { secrets: string };
+          }[];
+        };
+        expect(declared.backend_bundles).toMatchObject([
+          {
+            functions: [{ name: "greet" }],
+            wrapper: {
+              secrets: "blob_pull",
+              post_response_telemetry: false,
+              static_egress: "base44.static-egress.request-env.v2",
+            },
+          },
+        ]);
+        const module = t.api.presignedUploadRequests.find(
+          (u) => u.path === BUNDLE,
+        )?.data;
+        expect(module?.toString()).toMatch(/"runtimeSecrets":true/);
+        expect(declared.backend_bundles[0].module.digest).toBe(
+          sha256(module ?? ""),
+        );
+      });
+    }
 
     it("names the build step when a function does not compile, before declaring", async () => {
       t.givenEnv({ BASE44_VERSIONS_API: "1" });
@@ -706,5 +904,229 @@ describe("publish command, for an app with a server of its own", () => {
     );
     expect(uploaded.get("/index.js")).toBe(SERVER_INDEX);
     expect(uploaded.get("/index.html")).toBe(CLIENT_INDEX);
+  });
+});
+
+describe("publish command, for a build with private source maps", () => {
+  const t = setupCLITests();
+
+  const MAP = '{"version":3,"sources":["src/app.ts"],"mappings":"AAAA"}';
+  const MANIFEST = {
+    version: 1,
+    maps: [{ file: "assets/app.js.map", bundle: "assets/app.js" }],
+  };
+
+  /** Where `@base44/vite-plugin` leaves them: beside the output, never in it. */
+  const sourceMapsDir = () =>
+    join(t.getTempDir(), "project", ".base44", "source-maps");
+
+  const givenSourceMaps = async (
+    manifest: unknown,
+    files: Record<string, string> = { "assets/app.js.map": MAP },
+  ) => {
+    const dir = sourceMapsDir();
+    await mkdir(dir, { recursive: true });
+    for (const [file, content] of Object.entries(files)) {
+      await mkdir(join(dir, file, ".."), { recursive: true });
+      await writeFile(join(dir, file), content);
+    }
+    await writeFile(
+      join(dir, "manifest.json"),
+      typeof manifest === "string" ? manifest : JSON.stringify(manifest),
+    );
+  };
+
+  const mockPublishApi = (
+    options: { leaveOutSourceMaps?: string[]; storedDigests?: string[] } = {},
+  ) =>
+    t.api
+      .mockVersionDeclare(SESSION, options)
+      .mockPresignedUpload("/index.html")
+      .mockPresignedUpload("/assets/app.js")
+      .mockPresignedUpload("/source-maps/assets/app.js")
+      .mockVersionFinalize({ version_id: "ver-1", manifest_hash: "sha256:abc" })
+      .mockEnvironmentSet({
+        name: "production",
+        version_id: "ver-1",
+        manifest_hash: "sha256:abc",
+        deployment_id: "dep-1",
+      });
+
+  it("declares each map by the asset it maps, with its size and digest", async () => {
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    await givenSourceMaps(MANIFEST);
+    mockPublishApi();
+
+    const result = await t.run("publish", "--no-build");
+
+    t.expectResult(result).toSucceed();
+    expect(t.api.versionDeclareRequests[0]).toMatchObject({
+      source_maps: [
+        { bundle: "assets/app.js", size: MAP.length, digest: sha256(MAP) },
+      ],
+    });
+  });
+
+  it("uploads each signed map to its own URL, and never as an asset", async () => {
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    await givenSourceMaps(MANIFEST);
+    mockPublishApi();
+
+    const result = await t.run("publish", "--no-build");
+
+    t.expectResult(result).toSucceed();
+    const declared = t.api.versionDeclareRequests[0] as {
+      assets: { path: string }[];
+    };
+    expect(declared.assets.map((a) => a.path)).toEqual([
+      "assets/app.js",
+      "index.html",
+    ]);
+    const map = t.api.presignedUploadRequests.find(
+      (u) => u.path === "/source-maps/assets/app.js",
+    );
+    expect(map?.data.toString()).toBe(MAP);
+    // Echoed as the server signed it, never derived.
+    expect(map?.contentType).toBe("application/x-base44-source-map");
+  });
+
+  it("uploads nothing for a map the server left out", async () => {
+    // Dropped, too large, or past the build's allowance: the platform has
+    // already recorded why, and wants no bytes for it.
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    await givenSourceMaps(MANIFEST);
+    mockPublishApi({ leaveOutSourceMaps: ["assets/app.js"] });
+
+    const result = await t.run("publish", "--no-build");
+
+    t.expectResult(result).toSucceed();
+    // Said, as a count: otherwise a later unmapped error has no visible cause.
+    t.expectResult(result).toContain("1 of 1 source maps were not accepted");
+    expect(t.api.presignedUploadRequests.map((u) => u.path).sort()).toEqual([
+      "/assets/app.js",
+      "/index.html",
+    ]);
+  });
+
+  it("uploads no map the platform already stores, and does not call it left out", async () => {
+    // Signed, so accepted: the platform has its bytes and wants none.
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    await givenSourceMaps(MANIFEST);
+    mockPublishApi({ storedDigests: [sha256(MAP)] });
+
+    const result = await t.run("publish", "--no-build");
+
+    t.expectResult(result).toSucceed();
+    t.expectResult(result).toNotContain("not accepted");
+    expect(t.api.presignedUploadRequests.map((u) => u.path).sort()).toEqual([
+      "/assets/app.js",
+      "/index.html",
+    ]);
+  });
+
+  it("still publishes when a map fails to upload", async () => {
+    // The platform records a map that never landed as omitted; the app it
+    // maps is complete without it.
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    await givenSourceMaps(MANIFEST);
+    t.api.mockError("put", "/presigned/source-maps/assets/app.js", {
+      status: 403,
+      body: { message: "Request has expired" },
+    });
+    mockPublishApi();
+
+    const result = await t.run("publish", "--no-build", "--json");
+
+    t.expectResult(result).toSucceed();
+    expect(JSON.parse(result.stdout)).toMatchObject({ versionId: "ver-1" });
+    t.expectResult(result).toContain("did not upload");
+  });
+
+  it("skips a manifest it cannot read, and publishes without maps", async () => {
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    await givenSourceMaps("{ not json");
+    mockPublishApi();
+
+    const result = await t.run("publish", "--no-build");
+
+    t.expectResult(result).toSucceed();
+    t.expectResult(result).toContain("Skipping source maps");
+    expect(t.api.versionDeclareRequests[0]).not.toHaveProperty("source_maps");
+  });
+
+  it("skips a manifest of a version it does not know", async () => {
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    await givenSourceMaps({ ...MANIFEST, version: 2 });
+    mockPublishApi();
+
+    const result = await t.run("publish", "--no-build");
+
+    t.expectResult(result).toSucceed();
+    expect(t.api.versionDeclareRequests[0]).not.toHaveProperty("source_maps");
+  });
+
+  it("skips an entry that climbs out of its folder or names no built file", async () => {
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    await givenSourceMaps({
+      version: 1,
+      maps: [
+        { file: "../../site-output/index.html", bundle: "index.html" },
+        { file: "/etc/passwd", bundle: "index.html" },
+        { file: "assets/gone.js.map", bundle: "assets/gone.js" },
+        { file: "assets/app.js.map" },
+        MANIFEST.maps[0],
+      ],
+    });
+    mockPublishApi();
+
+    const result = await t.run("publish", "--no-build");
+
+    t.expectResult(result).toSucceed();
+    expect(
+      (t.api.versionDeclareRequests[0] as { source_maps: unknown[] })
+        .source_maps,
+    ).toEqual([
+      { bundle: "assets/app.js", size: MAP.length, digest: sha256(MAP) },
+    ]);
+  });
+
+  it("declares a manifest with no maps as having none", async () => {
+    // The plugin writes one so the platform can tell "no maps" from "off".
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    await givenSourceMaps({ version: 1, maps: [] }, {});
+    mockPublishApi();
+
+    const result = await t.run("publish", "--no-build");
+
+    t.expectResult(result).toSucceed();
+    expect(t.api.versionDeclareRequests[0]).toMatchObject({ source_maps: [] });
+  });
+
+  it("declares nothing new without a manifest", async () => {
+    // The platform forbids unknown fields, so one that predates maps would
+    // refuse the version outright.
+    t.givenEnv({ BASE44_VERSIONS_API: "1" });
+    await t.givenLoggedInWithProject(fixture("publishable"));
+    await mkdir(join(sourceMapsDir(), "assets"), { recursive: true });
+    await writeFile(join(sourceMapsDir(), "assets", "app.js.map"), MAP);
+    mockPublishApi();
+
+    const result = await t.run("publish", "--no-build");
+
+    t.expectResult(result).toSucceed();
+    expect(t.api.versionDeclareRequests[0]).not.toHaveProperty("source_maps");
+    expect(t.api.presignedUploadRequests.map((u) => u.path).sort()).toEqual([
+      "/assets/app.js",
+      "/index.html",
+    ]);
   });
 });

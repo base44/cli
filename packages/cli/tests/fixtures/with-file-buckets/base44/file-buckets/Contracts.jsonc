@@ -1,0 +1,10 @@
+// Sent to the platform exactly as written, comment included.
+{
+  "name": "Contracts",
+  "rls": {
+    "create": { "user_condition": { "role": "staff" } },
+    "read": { "created_by_id": "{{user.id}}" },
+    "update": { "created_by_id": "{{user.id}}" },
+    "delete": { "user_condition": { "role": "admin" } }
+  }
+}

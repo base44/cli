@@ -2,10 +2,23 @@
 // Base class for Actors, injected into every deployed handler bundle.
 
 import { Server, routePartykitRequest, type Connection, type ConnectionContext } from "partyserver";
-import { createClient } from "npm:@base44/sdk@0.8.54";
+import { createClient } from "npm:@base44/sdk@0.8.64";
 import { TickLoop } from "./tick-loop";
 
 export { routePartykitRequest };
+
+// Same method-name test as the SDK's actor refs (NOT_METHODS in its actors module).
+const ACTOR_REF_NOT_METHODS = new Set(["then", "catch", "finally", "toJSON", "asymmetricMatch", "nodeType", "constructor"]);
+
+function isActorMethodName(ref: object, key: PropertyKey): key is string {
+  return (
+    typeof key === "string" &&
+    !(key in ref) &&
+    !ACTOR_REF_NOT_METHODS.has(key) &&
+    !key.startsWith("$$") &&
+    !key.startsWith("@@")
+  );
+}
 
 export type ActorConnectionIdentity =
   | Readonly<{ type: "authenticated"; userId: string }>
@@ -197,13 +210,28 @@ export abstract class Actor<Incoming = unknown, Outgoing = unknown> extends Serv
         if (typeof prop === "symbol" || prop === "then") return undefined;
         return self._b44ServiceRolePath([...path, prop]);
       },
-      async apply(_target, _thisArg, args) {
-        const serviceClient = await self._b44ServiceClient();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        let parent: any = serviceClient.asServiceRole;
-        for (const prop of path.slice(0, -1)) parent = parent[prop];
-        return parent[path[path.length - 1]](...args);
+      apply(_target, _thisArg, args) {
+        // `actors.Name(room)` selects a room synchronously; only its methods are calls.
+        if (path.length === 2 && path[0] === "actors") {
+          return self._b44ServiceActorRef(path[1], args[0]);
+        }
+        return self._b44ServiceClient().then((serviceClient) => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          let parent: any = serviceClient.asServiceRole;
+          for (const prop of path.slice(0, -1)) parent = parent[prop];
+          return parent[path[path.length - 1]](...args);
+        });
       },
+    });
+  }
+
+  private _b44ServiceActorRef(name: PropertyKey, instanceId: unknown): object {
+    return new Proxy({}, {
+      get: (ref, method) =>
+        isActorMethodName(ref, method)
+          ? async (input?: unknown) =>
+              (await this._b44ServiceClient()).asServiceRole.actors[name](instanceId)[method](input)
+          : Reflect.get(ref, method),
     });
   }
 
@@ -450,6 +478,11 @@ export abstract class Actor<Incoming = unknown, Outgoing = unknown> extends Serv
    *  Nothing else is callable. Each is called as `method(args, { identity, request })`;
    *  check `identity` before acting: a client can call any room it can name. */
   static callable?: readonly string[];
+
+  /** The Cloudflare region a new room is created in: `wnam`, `enam`, `sam`, `weur`, `eeur`,
+   *  `apac`, `oc`, `afr` or `me`. Runs before the room exists, so it reads only `roomId`.
+   *  Applies once, when the room is first created; any other value leaves it to Cloudflare. */
+  static locationHint?(roomId: string): string | undefined;
 
   private static readonly NOT_CALLABLE = /^(?:handle[A-Z]|on[A-Z]|_)|^(?:constructor|fetch|alarm|setName|broadcast|schedule|cancelSchedule|getConnections|webSocket[A-Z].*)$/;
   private static readonly CALLER_AUTHORIZATION_HEADER = "X-Base44-Actor-Caller-Authorization";

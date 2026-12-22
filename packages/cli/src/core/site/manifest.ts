@@ -1,11 +1,10 @@
-import type { Hash } from "node:crypto";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { globby } from "globby";
 import pMap from "p-map";
 import { InvalidInputError } from "@/core/errors.js";
+import { hashFileInto } from "@/core/utils/digest.js";
 import type {
   AssetFile,
   AssetManifestEntry,
@@ -108,17 +107,6 @@ export async function describeBuildOutput(
   );
 }
 
-/** Stream a file through a hash, so a large one never lands in memory whole. */
-export async function hashFileInto(
-  hash: Hash,
-  absolutePath: string,
-): Promise<Hash> {
-  for await (const chunk of createReadStream(absolutePath)) {
-    hash.update(chunk);
-  }
-  return hash;
-}
-
 /**
  * First 32 hex chars of sha256(utf8(app_id) || raw file bytes). The app-id salt
  * means a tenant can only collide with their own files, so a malicious upload
@@ -152,15 +140,23 @@ async function hashAssetFile(
  * `.assetsignore` at the assets root with full gitignore semantics, negation
  * included. Caps the total file count at 100,000; there is no per-file size
  * limit — files are hashed in chunks, never read whole.
+ *
+ * `exclude` drops files before they are counted or hashed — the build's private
+ * source maps, when the assets directory contains them.
  */
 export async function buildAssetManifest(
   assetsDir: string,
   appId: string,
+  options: { exclude?: (absolutePath: string) => boolean } = {},
 ): Promise<AssetManifestResult> {
   const manifest: Record<string, AssetManifestEntry> = {};
   const filesByHash = new Map<string, AssetFile>();
 
-  const files = await describeBuildOutput(assetsDir);
+  const { exclude } = options;
+  const walked = await describeBuildOutput(assetsDir);
+  const files = exclude
+    ? walked.filter((file) => !exclude(file.absolutePath))
+    : walked;
 
   if (files.length > MAX_ASSET_COUNT) {
     throw new InvalidInputError(

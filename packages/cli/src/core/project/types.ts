@@ -5,6 +5,7 @@ import type { AgentSkill } from "@/core/resources/agent-skill/index.js";
 import type { AuthConfig } from "@/core/resources/auth-config/index.js";
 import type { ConnectorResource } from "@/core/resources/connector/index.js";
 import type { Entity } from "@/core/resources/entity/index.js";
+import type { FileBucket } from "@/core/resources/file-bucket/index.js";
 import type { BackendFunction } from "@/core/resources/function/index.js";
 
 export interface ProjectWithPaths extends ProjectConfig {
@@ -26,4 +27,7 @@ export interface ProjectData {
   agentSkills: AgentSkill[];
   connectors: ConnectorResource[];
   authConfig: AuthConfig[];
+  /** Read and checked for shape; `base44 deploy` cannot push them (the
+   * platform has no endpoint), so only the versions lane sends them. */
+  fileBuckets: FileBucket[];
 }

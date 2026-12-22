@@ -46,6 +46,9 @@ export async function deployAction(
 
   const projectData = await readProjectConfig(options.projectRoot);
 
+  // Empty unless BASE44_FILE_BUCKETS is on: with it off no bucket file is read.
+  const bucketCount = projectData.fileBuckets.length;
+
   if (!(await hasResourcesToDeploy(projectData))) {
     return {
       outroMessage: "No resources found to deploy",
@@ -91,6 +94,11 @@ export async function deployAction(
   }
   if (authConfig.length > 0) {
     summaryLines.push("  - Auth config");
+  }
+  if (bucketCount > 0) {
+    summaryLines.push(
+      `  - ${bucketCount} file ${bucketCount === 1 ? "bucket" : "buckets"}`,
+    );
   }
   if (project.visibility) {
     summaryLines.push(`  - Visibility: ${project.visibility}`);
@@ -156,6 +164,25 @@ export async function deployAction(
       formatDeployResult(result, log);
     },
   });
+
+  const buckets = result.fileBucketResult;
+  if (buckets) {
+    const synced = [
+      ...buckets.created.map((name) => `${name} (created)`),
+      ...buckets.updated.map((name) => `${name} (updated)`),
+    ];
+    if (synced.length > 0) {
+      log.success(`File buckets saved: ${synced.join(", ")}`);
+    }
+    if (buckets.deleted.length > 0) {
+      log.warn(
+        `File buckets deleted: ${buckets.deleted.join(", ")} (their stored files stay, under the closed default)`,
+      );
+    }
+    if (synced.length === 0 && buckets.deleted.length === 0) {
+      log.info("File buckets are already up to date");
+    }
+  }
 
   // Handle connector-specific post-deploy flows
   const connectorResults = result.connectorResults ?? [];
