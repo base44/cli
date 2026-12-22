@@ -26,11 +26,96 @@ const RETRY_BASE_DELAY_MS = 500;
  * Shared by both upload arms. ky's default status codes are exactly what these
  * uploads want: an expired credential (401/403) fails fast instead of burning
  * every attempt, and a 429 waits out the server's `Retry-After`.
+ *
+ * A timed-out attempt is retried too, which ky does not do unless told: a
+ * stalled connection is how an upload typically hangs, and the abort that ends
+ * the attempt takes that connection down with it. Repeating either arm is safe.
+ * A presigned PUT resends the same bytes to the same key, so a repeat can only
+ * write what the first attempt would have; where a checksum is signed in, S3
+ * refuses any other body. A bucket POST stores each file under its own content
+ * hash, so a repeat can only store what is already there; ky already repeats it
+ * after a dropped connection, which leaves the server in the same doubt a
+ * timeout does.
  */
 const UPLOAD_RETRY = {
   limit: MAX_UPLOAD_ATTEMPTS - 1,
   delay: (attempt: number) => RETRY_BASE_DELAY_MS * 2 ** (attempt - 1),
+  retryOnTimeout: true,
 } as const;
+
+/** The part of an attempt's timeout that is not the body's: connecting, and the answer. */
+const MIN_ATTEMPT_TIMEOUT_MS = 30_000;
+/** What one attempt was always allowed; none gets more. */
+const MAX_ATTEMPT_TIMEOUT_MS = 120_000;
+/** The slowest pace an upload is waited out at: about 0.5 Mbit/s each. */
+const SLOWEST_UPLOAD_BYTES_PER_SECOND = 64 * 1024;
+
+/**
+ * How long one attempt to upload `bytes` may take before it is retried: the
+ * floor, plus the body at the slowest pace, up to the cap. A stalled small file
+ * is retried after about 30s rather than 120s, so even three stalls in a row
+ * end sooner than one used to. A large file on a slow link keeps the time its
+ * size needs: three attempts of 120s, about 6 minutes at worst.
+ */
+function uploadAttemptTimeout(bytes: number): number {
+  return Math.min(
+    MAX_ATTEMPT_TIMEOUT_MS,
+    MIN_ATTEMPT_TIMEOUT_MS +
+      Math.ceil((bytes * 1000) / SLOWEST_UPLOAD_BYTES_PER_SECOND),
+  );
+}
+
+/**
+ * A URL's query string and fragment, wherever a URL appears in the text: up to
+ * whitespace, or the quote or bracket a URL quoted in JSON or XML ends at,
+ * none of which a presigned query contains unencoded.
+ */
+const URL_QUERY_OR_FRAGMENT = /(\bhttps?:\/\/[^\s?#"'<>]*)[?#][^\s"'<>]*/g;
+
+function withoutUrlQueries(text: string): string {
+  return text.replace(URL_QUERY_OR_FRAGMENT, (_, url: string) => url);
+}
+
+/**
+ * An S3 error body, cut to its code and message. The rest is not safe to
+ * repeat: a SignatureDoesNotMatch body quotes back the access key id, the
+ * signature it was given and the string that was signed.
+ */
+function s3ErrorText(body: string): string {
+  if (!body.includes("<Error>")) return body;
+  const code = /<Code>([^<]*)<\/Code>/.exec(body)?.[1];
+  const message = /<Message>([^<]*)<\/Message>/.exec(body)?.[1];
+  return [code, message].filter(Boolean).join(": ") || "an XML error body";
+}
+
+/**
+ * An upload's failure, in words that are safe to print, to emit under `--json`
+ * and to report. A presigned URL is its own credential: the signature, the
+ * access key id and the session token ride in its query string, and ky names
+ * the full URL in every error it raises. So the URL is named without its query,
+ * an S3 error body says only its code and message, and ky's error is not kept
+ * as the cause, because error reporting sends a cause's message too.
+ */
+async function uploadError(error: unknown, what: string): Promise<ApiError> {
+  const apiError = await ApiError.fromHttpError(error, what);
+  let { message, responseBody } = apiError;
+  if (typeof responseBody === "string") {
+    const raw = responseBody;
+    const safe = withoutUrlQueries(s3ErrorText(raw));
+    // A body that is not JSON is quoted whole in the message.
+    message = message.replace(raw, () => safe);
+    responseBody = safe;
+  }
+  return new ApiError(withoutUrlQueries(message), {
+    statusCode: apiError.statusCode,
+    requestUrl: apiError.requestUrl && withoutUrlQueries(apiError.requestUrl),
+    requestMethod: apiError.requestMethod,
+    requestId: apiError.requestId,
+    responseBody,
+    hints: apiError.hints,
+    details: apiError.details.map(withoutUrlQueries),
+  });
+}
 
 /**
  * Upload the assets the create call said are still owed, to wherever it said
@@ -128,7 +213,7 @@ async function uploadAssetBucket(
   bucket: string[],
   filesByHash: Map<string, AssetFile>,
 ): Promise<string | null> {
-  const formData = await buildBucketForm(bucket, filesByHash);
+  const { formData, bytes } = await buildBucketForm(bucket, filesByHash);
 
   let response: KyResponse;
   try {
@@ -136,7 +221,7 @@ async function uploadAssetBucket(
       searchParams: { base64: "true" },
       headers: { Authorization: `Bearer ${target.jwt}` },
       body: formData,
-      timeout: 120_000,
+      timeout: uploadAttemptTimeout(bytes),
       retry: { ...UPLOAD_RETRY, methods: ["post"] },
     });
   } catch (error) {
@@ -149,7 +234,7 @@ async function uploadAssetBucket(
         { statusCode: error.response.status, cause: error },
       );
     }
-    throw await ApiError.fromHttpError(error, "uploading assets to Cloudflare");
+    throw await uploadError(error, "uploading assets to Cloudflare");
   }
 
   const parsed = AssetUploadResponseSchema.safeParse(await response.json());
@@ -157,11 +242,13 @@ async function uploadAssetBucket(
   return jwt || null;
 }
 
+/** The bucket's form, and how many bytes of files it carries, as sent. */
 async function buildBucketForm(
   bucket: string[],
   filesByHash: Map<string, AssetFile>,
-): Promise<FormData> {
+): Promise<{ formData: FormData; bytes: number }> {
   const formData = new FormData();
+  let bytes = 0;
 
   for (const hash of bucket) {
     const file = filesByHash.get(hash);
@@ -171,13 +258,14 @@ async function buildBucketForm(
       );
     }
     const content = await readFile(file.absolutePath);
-    formData.append(
-      hash,
-      new File([content.toString("base64")], hash, { type: file.contentType }),
-    );
+    const part = new File([content.toString("base64")], hash, {
+      type: file.contentType,
+    });
+    bytes += part.size;
+    formData.append(hash, part);
   }
 
-  return formData;
+  return { formData, bytes };
 }
 
 /**
@@ -239,8 +327,10 @@ export async function putPresigned(
  * never was a file.
  *
  * `what` names the upload in an error. `signal` and `timeout` let a caller
- * bound an upload that must never hold the rest of a deploy up (a source map);
- * the default is an asset's: 120s an attempt, with the shared retries.
+ * bound an upload that must never hold the rest of a deploy up (a source map):
+ * `timeout` replaces an attempt's, and `signal` ends the attempts and the waits
+ * between them. The default is an asset's, {@link uploadAttemptTimeout} for the
+ * body, with the shared retries.
  */
 export async function putPresignedBody(
   upload: PresignedAssetUpload,
@@ -250,7 +340,7 @@ export async function putPresignedBody(
   const {
     what = "uploading static assets",
     signal,
-    timeout = 120_000,
+    timeout = uploadAttemptTimeout(body.byteLength),
   } = options;
   try {
     await ky.put(upload.url, {
@@ -269,6 +359,6 @@ export async function putPresignedBody(
       retry: UPLOAD_RETRY,
     });
   } catch (error) {
-    throw await ApiError.fromHttpError(error, what);
+    throw await uploadError(error, what);
   }
 }

@@ -15,7 +15,7 @@ import type {
  */
 const SOURCE_MAP_UPLOAD_DEADLINE_MS = 60_000;
 
-/** Per attempt — an asset's 120s would let one stalled map eat the deadline. */
+/** Per attempt — an asset's, up to 120s, would let one stalled map eat the deadline. */
 const PUT_TIMEOUT_MS = 30_000;
 
 /** A map is addressed by the asset it maps, and carries nothing else. */
