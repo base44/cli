@@ -278,6 +278,7 @@ export async function createVersion(
 
   // Paired by BUNDLE. This server refuses a declaration with a field it
   // predates, so one that signed nothing did take the maps, and refused them.
+  // A map it already stores is signed too, and is neither put nor left out.
   const {
     puts: mapUploads,
     leftOut,
@@ -293,10 +294,6 @@ export async function createVersion(
       `${leftOut} of ${artifacts.sourceMaps?.length} source maps were not accepted (too large, past the build's allowance, or a Worker version's), so their bundles have no map.`,
     );
   }
-
-  options.progress?.onDeclared?.({
-    fileCount: slotCount + mapUploads.length,
-  });
 
   if (declared.uploads.length !== slotCount) {
     throw new InternalError(
@@ -323,7 +320,14 @@ export async function createVersion(
     );
   }
 
-  const totalFiles = declared.uploads.length + mapUploads.length;
+  // Every slot is signed, a stored one too, so the checks above hold either
+  // way. A slot the app already has gets no PUT — finalize accepts it with
+  // nothing staged — and the progress counts only what actually goes up.
+  const puts = declared.uploads.flatMap((upload, index) =>
+    upload.stored ? [] : [{ upload, index }],
+  );
+  const totalFiles = puts.length + mapUploads.length;
+  options.progress?.onDeclared?.({ fileCount: totalFiles });
   let uploadedFiles = 0;
   const uploaded = () => {
     uploadedFiles++;
@@ -331,8 +335,9 @@ export async function createVersion(
   };
 
   const concurrency = options.concurrency ?? DEFAULT_VERSION_UPLOAD_CONCURRENCY;
-  const tasks: Array<() => Promise<void>> = [
-    ...declared.uploads.map((upload, index) => async () => {
+  await pMap(
+    puts,
+    async ({ upload, index }) => {
       if (index < declaredFiles.length) {
         await putPresigned(upload, declaredFiles[index].absolutePath);
       } else if (index < actorsAt) {
@@ -347,9 +352,9 @@ export async function createVersion(
         );
       }
       uploaded();
-    }),
-  ];
-  await pMap(tasks, (task) => task(), { concurrency });
+    },
+    { concurrency },
+  );
   // After everything the version needs, at the same concurrency, and within a
   // deadline of their own, so a slow pipe can never cost the publish. A map is
   // counted only when it landed.

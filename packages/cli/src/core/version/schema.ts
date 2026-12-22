@@ -173,6 +173,11 @@ const PresignedPutSchema = z.object({
   content_type: z.string(),
   content_length: z.number(),
   checksum_sha256: z.string(),
+  /** The app already has these bytes, so the slot needs no PUT: finalize
+   * accepts it with nothing staged. Still signed, so the response keeps one
+   * entry per slot. Absent from a server that predates it, which stores
+   * nothing in advance. */
+  stored: z.boolean().optional().default(false),
 });
 
 export const DeclareVersionResponseSchema = z
@@ -191,6 +196,7 @@ export const DeclareVersionResponseSchema = z
       contentType: upload.content_type,
       contentLength: upload.content_length,
       checksumSha256: upload.checksum_sha256,
+      stored: upload.stored,
     })),
     sourceMapUploads: data.source_map_uploads,
   }));
