@@ -4,6 +4,7 @@ import { createVersion, setEnvironmentVersion } from "@/core/version/api.js";
 import type {
   ArtifactSet,
   CreateVersionProgress,
+  UploadStats,
 } from "@/core/version/schema.js";
 
 /**
@@ -32,6 +33,8 @@ interface PublishResult {
   versionId: string;
   manifestHash: string;
   deploymentId: string;
+  /** The upload phase of the version it recorded. */
+  upload: UploadStats;
 }
 
 /**
@@ -45,6 +48,7 @@ export async function publishVersion(
     target?: string;
     concurrency?: number;
     progress?: CreateVersionProgress;
+    onWarning?: (message: string) => void;
   } = {},
 ): Promise<PublishResult> {
   const version = await tagStep("create_version", () =>
@@ -52,6 +56,7 @@ export async function publishVersion(
       sourceCommit: options.sourceCommit,
       concurrency: options.concurrency,
       progress: options.progress,
+      onWarning: options.onWarning,
     }),
   );
   const environment = await tagStep("deploy", () =>
@@ -68,5 +73,6 @@ export async function publishVersion(
     versionId: environment.versionId,
     manifestHash: environment.manifestHash,
     deploymentId: environment.deploymentId,
+    upload: version.upload,
   };
 }

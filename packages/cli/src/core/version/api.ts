@@ -9,13 +9,19 @@ import {
 } from "@/core/errors.js";
 import { putPresigned, putPresignedBody } from "@/core/site/upload.js";
 import type { ResolvedAssetsConfig } from "@/core/site/wrangler-config.js";
+import {
+  declaredSourceMap,
+  pairSourceMapUploads,
+  undeclaredSourceMapsWarning,
+  uploadSourceMaps,
+} from "@/core/source-maps/upload.js";
 import type {
   ActorArtifact,
   ArtifactFile,
   ArtifactSet,
   BackendBundleArtifact,
+  CreatedVersion,
   CreateVersionProgress,
-  CreateVersionResponse,
   EnvironmentResponse,
   RoutesArtifact,
   WorkerModuleArtifact,
@@ -205,8 +211,10 @@ export async function createVersion(
     sourceCommit?: string;
     concurrency?: number;
     progress?: CreateVersionProgress;
+    /** Hears a source map that did not upload, which fails nothing. */
+    onWarning?: (message: string) => void;
   } = {},
-): Promise<CreateVersionResponse> {
+): Promise<CreatedVersion> {
   const declared = parse(
     DeclareVersionResponseSchema,
     await (
@@ -233,8 +241,21 @@ export async function createVersion(
           agents: artifacts.agents,
           mcp_config: artifacts.mcpConfig,
           agent_skills: artifacts.agentSkills,
+          emails: artifacts.emails,
+          workflows: artifacts.workflows,
+          // Only while BASE44_FILE_BUCKETS is on, and then always — `{}` for
+          // none — so a version never deletes an app's buckets by omission.
+          ...(artifacts.fileBuckets
+            ? { file_buckets: artifacts.fileBuckets }
+            : {}),
           ...(artifacts.routes
             ? { routes: declaredRoutes(artifacts.routes) }
+            : {}),
+          // Only when the build left a manifest, even an empty one: the server
+          // forbids unknown fields, so a platform that predates maps must never
+          // see this one, and `[]` is how it tells "no maps" from "mode off".
+          ...(artifacts.sourceMaps
+            ? { source_maps: artifacts.sourceMaps.map(declaredSourceMap) }
             : {}),
           source_commit: options.sourceCommit,
         },
@@ -243,6 +264,7 @@ export async function createVersion(
     ).json(),
     "declare",
   );
+  const uploadStartedAt = performance.now();
 
   // Paired by POSITION, in the order the server signed them: assets and modules
   // are separate namespaces, so the two may share a path. Each bundle's module
@@ -255,7 +277,25 @@ export async function createVersion(
   const actorsAt = declaredFiles.length + artifacts.backendBundles.length;
   const slotCount = actorsAt + artifacts.actors.length;
 
-  options.progress?.onDeclared?.({ fileCount: slotCount });
+  // Paired by BUNDLE. This server refuses a declaration with a field it
+  // predates, so one that signed nothing did take the maps, and refused them.
+  // A map it already stores is signed too, and is neither put nor left out.
+  const {
+    puts: mapUploads,
+    stored: storedMaps,
+    leftOut,
+    undeclared,
+  } = pairSourceMapUploads(artifacts.sourceMaps, declared.sourceMapUploads);
+  if (undeclared.length > 0) {
+    options.onWarning?.(undeclaredSourceMapsWarning(undeclared));
+  }
+  // Said once, as a count: the platform already recorded why each was left
+  // out, and without this a later unmapped stack trace has no visible cause.
+  if (leftOut > 0) {
+    options.onWarning?.(
+      `${leftOut} of ${artifacts.sourceMaps?.length} source maps were not accepted (too large, past the build's allowance, or a Worker version's), so their bundles have no map.`,
+    );
+  }
 
   if (declared.uploads.length !== slotCount) {
     throw new InternalError(
@@ -282,10 +322,30 @@ export async function createVersion(
     );
   }
 
+  // Every slot is signed, a stored one too, so the checks above hold either
+  // way. A slot the app already has gets no PUT — finalize accepts it with
+  // nothing staged — and the progress counts only what actually goes up.
+  const puts = declared.uploads.flatMap((upload, index) =>
+    upload.stored ? [] : [{ upload, index }],
+  );
+  const totalFiles = puts.length + mapUploads.length;
+  options.progress?.onDeclared?.({ fileCount: totalFiles });
+  const stored = [
+    ...declared.uploads.filter((upload) => upload.stored),
+    ...storedMaps.map(({ upload }) => upload),
+  ];
   let uploadedFiles = 0;
+  let bytesUploaded = 0;
+  const uploaded = (contentLength: number) => {
+    uploadedFiles++;
+    bytesUploaded += contentLength;
+    options.progress?.onUpload?.({ uploadedFiles, totalFiles });
+  };
+
+  const concurrency = options.concurrency ?? DEFAULT_VERSION_UPLOAD_CONCURRENCY;
   await pMap(
-    declared.uploads,
-    async (upload, index) => {
+    puts,
+    async ({ upload, index }) => {
       if (index < declaredFiles.length) {
         await putPresigned(upload, declaredFiles[index].absolutePath);
       } else if (index < actorsAt) {
@@ -299,16 +359,31 @@ export async function createVersion(
           artifacts.actors[index - actorsAt].module,
         );
       }
-      uploadedFiles++;
-      options.progress?.onUpload?.({
-        uploadedFiles,
-        totalFiles: declared.uploads.length,
-      });
+      uploaded(upload.contentLength);
     },
-    { concurrency: options.concurrency ?? DEFAULT_VERSION_UPLOAD_CONCURRENCY },
+    { concurrency },
   );
+  // After everything the version needs, at the same concurrency, and within a
+  // deadline of their own, so a slow pipe can never cost the publish. A map is
+  // counted only when it landed.
+  await uploadSourceMaps(mapUploads, {
+    concurrency,
+    onWarning: options.onWarning,
+    onUploaded: ({ upload }) => uploaded(upload.contentLength),
+  });
+  // Taken before finalize, so the time is the upload phase alone.
+  const uploadStats = {
+    filesUploaded: uploadedFiles,
+    filesStored: stored.length,
+    bytesUploaded,
+    bytesStored: stored.reduce(
+      (sum, { contentLength }) => sum + contentLength,
+      0,
+    ),
+    durationMs: Math.round(performance.now() - uploadStartedAt),
+  };
 
-  return parse(
+  const created = parse(
     CreateVersionResponseSchema,
     await (
       await post(
@@ -319,6 +394,7 @@ export async function createVersion(
     ).json(),
     "create version",
   );
+  return { ...created, upload: uploadStats };
 }
 
 /**

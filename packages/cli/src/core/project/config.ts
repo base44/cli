@@ -39,6 +39,11 @@ import type { Entity } from "@/core/resources/entity/index.js";
 import { entityResource } from "@/core/resources/entity/index.js";
 import { mergeProjectAndPluginEntities } from "@/core/resources/entity/merge.js";
 import {
+  FILE_BUCKETS_DIR,
+  fileBucketsEnabled,
+  readAllFileBuckets,
+} from "@/core/resources/file-bucket/index.js";
+import {
   type BackendFunction,
   functionResource,
 } from "@/core/resources/function/index.js";
@@ -120,6 +125,7 @@ class ProjectConfigReader {
       agentSkills: localResources.agentSkills,
       connectors: localResources.connectors,
       authConfig: localResources.authConfig,
+      fileBuckets: localResources.fileBuckets,
     };
   }
 
@@ -206,6 +212,7 @@ class ProjectConfigReader {
       agentSkills,
       connectors,
       authConfig,
+      fileBuckets,
     ] = await Promise.all([
       entityResource.readAll(join(configDir, project.entitiesDir)),
       functionResource.readAll(join(configDir, project.functionsDir)),
@@ -216,6 +223,9 @@ class ProjectConfigReader {
       agentSkillResource.readAll(join(configDir, project.agentSkillsDir)),
       connectorResource.readAll(join(configDir, project.connectorsDir)),
       authConfigResource.readAll(join(configDir, project.authDir)),
+      fileBucketsEnabled()
+        ? readAllFileBuckets(join(configDir, FILE_BUCKETS_DIR))
+        : [],
     ]);
 
     return {
@@ -226,6 +236,7 @@ class ProjectConfigReader {
       agentSkills,
       connectors,
       authConfig,
+      fileBuckets,
     };
   }
 
@@ -305,6 +316,7 @@ class ProjectConfigReader {
       agentSkills: [],
       connectors: [],
       authConfig: [],
+      fileBuckets: [],
     };
   }
 
@@ -363,6 +375,7 @@ class ProjectConfigReader {
       agentSkills: [],
       connectors: [],
       authConfig: [],
+      fileBuckets: [],
     };
   }
 

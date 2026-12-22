@@ -278,3 +278,38 @@ describe("Actor scheduled wakes", () => {
     await room.stopLoop();
   });
 });
+
+describe("Actor service-role client", () => {
+  it("calls another actor's method through asServiceRole.actors", async () => {
+    const { actorMethodCalls } = await import("./base44-sdk-stub");
+    const { privateKey } = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, [
+      "sign",
+      "verify",
+    ])) as CryptoKeyPair;
+    const { d, x } = await crypto.subtle.exportKey("jwk", privateKey);
+    vi.stubGlobal("fetch", async () => Response.json({ access_token: "svc-token", expires_in: 3600 }));
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const room = new Room({ storage: fakeStorage() } as any, {
+        BASE44_APP_ID: "app-1",
+        BASE44_API_URL: "https://api.test",
+        BASE44_ACTOR_PRIVATE_KEY: d,
+        BASE44_ACTOR_PUBLIC_KEY: x,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      }) as any;
+
+      await expect(
+        room.client.asServiceRole.actors.PokerTable("t-1").deal({ seat: 2 }),
+      ).resolves.toEqual({ ok: true });
+      const ref = await room.client.asServiceRole.actors.PokerTable("t-2");
+      await ref.fold();
+
+      expect(actorMethodCalls).toEqual([
+        ["svc-token", "PokerTable", "t-1", "deal", { seat: 2 }],
+        ["svc-token", "PokerTable", "t-2", "fold", undefined],
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

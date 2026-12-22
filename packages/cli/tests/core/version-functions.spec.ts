@@ -30,7 +30,7 @@ describe("compileBackendBundles", () => {
     expect(await compileBackendBundles(root, functionsDir())).toEqual([]);
   });
 
-  it("compiles every function into one shard, at the production modes", async () => {
+  it("compiles every function into one shard, with secrets as bindings by default", async () => {
     const greet = `Deno.serve(() => new Response("hi"));\n`;
     const report = `import { format } from "../../shared/format.ts";\nDeno.serve(() => new Response(format(1)));\n`;
     await givenFile("base44/functions/greet/entry.ts", greet);
@@ -68,6 +68,33 @@ describe("compileBackendBundles", () => {
     expect(new TextDecoder().decode(bundle.module)).toMatch(
       /^\/\/!b44:1 \{"functions":\["greet","report"\],"telemetry":false,"runtimeSecrets":false/,
     );
+  });
+
+  it("compiles for runtime secrets when asked, and says so in the wrapper", async () => {
+    // A plan with secure secrets needs the module that fetches its secrets at
+    // runtime, and the platform places it in the mode its wrapper states.
+    await givenFile(
+      "base44/functions/greet/entry.ts",
+      "Deno.serve(() => new Response('hi'));\n",
+    );
+
+    const [bundle, ...rest] = await compileBackendBundles(
+      root,
+      functionsDir(),
+      { runtimeSecrets: true },
+    );
+
+    expect(rest).toEqual([]);
+    expect(bundle.wrapper).toEqual({
+      secrets: "blob_pull",
+      postResponseTelemetry: false,
+      staticEgress: STATIC_EGRESS_ARTIFACT_MARKER,
+    });
+    expect(new TextDecoder().decode(bundle.module)).toMatch(
+      /^\/\/!b44:1 \{"functions":\["greet"\],"telemetry":false,"runtimeSecrets":true/,
+    );
+    const [binding] = await compileBackendBundles(root, functionsDir());
+    expect(binding.digest).not.toBe(bundle.digest);
   });
 
   it("compiles the same functions to the same bytes", async () => {

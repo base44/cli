@@ -91,6 +91,16 @@ describe("deploy command (unified)", () => {
     t.expectResult(result).toContain("No resources found to deploy");
   });
 
+  it("ignores file buckets when disabled", async () => {
+    t.givenEnv({ BASE44_FILE_BUCKETS: "0" });
+    await t.givenLoggedInWithProject(fixture("with-file-buckets"));
+
+    const result = await t.run("deploy", "-y");
+
+    t.expectResult(result).toSucceed();
+    t.expectResult(result).toNotContain("file bucket");
+  });
+
   it("fails when not in a project directory", async () => {
     await t.givenLoggedIn({ email: "test@example.com", name: "Test User" });
 

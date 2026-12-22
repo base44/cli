@@ -23,8 +23,13 @@ function toPosix(path: string): string {
   return path.split(sep).join("/");
 }
 
+/**
+ * `exclude` drops files that are never modules wherever they sit — the build's
+ * private source maps, when the Worker's directory contains them.
+ */
 export async function collectModules(
   config: ResolvedWranglerConfig,
+  options: { exclude?: (absolutePath: string) => boolean } = {},
 ): Promise<WorkerModule[]> {
   const entryPath = resolve(config.configDir, config.main);
   if (!(await pathExists(entryPath))) {
@@ -98,7 +103,10 @@ export async function collectModules(
     }
   }
 
-  const modules = [...modulesByName.values()];
+  const { exclude } = options;
+  const modules = [...modulesByName.values()].filter(
+    (module) => !exclude?.(module.absolutePath),
+  );
   let totalBytes = 0;
   for (const module of modules) {
     module.size = (await stat(module.absolutePath)).size;
