@@ -1,8 +1,5 @@
-import { buildHyperdrivePrivateDataSource } from "./hyperdrive";
-import { privateDataSourceReference } from "./manifest";
+import { hyperdriveSource } from "./hyperdrive";
 
 export function postgres(name: unknown) {
-  return buildHyperdrivePrivateDataSource(
-    privateDataSourceReference(name, "postgres"),
-  );
+  return hyperdriveSource(name, "postgres");
 }

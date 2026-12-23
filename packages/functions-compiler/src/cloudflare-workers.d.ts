@@ -17,3 +17,6 @@ declare module "base44:internal/runtime-context" {
     workerEnvironment,
   } from "./runtime-context";
 }
+declare module "cloudflare:sockets" {
+  export function connect(address: string | { hostname: string; port: number }, options?: unknown): unknown;
+}
