@@ -778,19 +778,15 @@ Deno.serve(() => Response.json({ probes, secret: Deno.env.get("MY_SECRET") ?? nu
     }, { secrets: { MY_SECRET: "sk-live-plaintext" } });
   });
 
-  it("delivers the PDS manifest to manifest.ts via a private single-instance store (not a global)", async () => {
-    // Proves the closed channel end to end: the shim writes the manifest into
-    // the private store and manifest.ts reads it — they MUST dedupe to one
-    // module instance, or lookup would see an empty manifest and throw "not
-    // bound". User code reaches PDS only through the public surface.
+  it("shares the activated PDS manifest privately between the adapter and fetch routing", async () => {
     const fn = `
 import { http } from "base44:private-data-sources/http";
-Deno.serve(() => {
-  let lookup;
-  try { http("api"); lookup = "resolved"; }
-  catch (e) { lookup = String((e && e.message) || e); }
+Deno.serve(async () => {
+  const range = { headers: { Range: "bytes=0-3" } };
   return Response.json({
-    lookup,
+    adapter: await (await http("api").fetch("/probe", range)).text(),
+    privateHost: await (await fetch("https://api.internal/probe", range)).text(),
+    publicHost: await (await fetch("https://public.example/probe", range)).text(),
     manifestGlobal: globalThis.__base44RuntimeManifest ?? null,
   });
 });`;
@@ -804,13 +800,18 @@ Deno.serve(() => {
     ]);
     await withPullIsolate(m, async (dispatch) => {
       const served = await dispatch(challenged());
-      const body = (await served.json()) as { lookup: string; manifestGlobal: unknown };
-      expect(body.lookup).toBe("resolved");
-      expect(body.lookup).not.toMatch(/not bound/); // single-instance store worked
-      expect(body.manifestGlobal).toBeNull();       // never on a user global
+      expect(await served.json()).toEqual({
+        adapter: "private:api.internal",
+        privateHost: "ordinary:api.internal",
+        publicHost: "platform:public.example",
+        manifestGlobal: null,
+      });
     }, {
       secrets: { BASE44_PRIVATE_DATA_SOURCES: manifest },
-      bindings: { DATA_SOURCE_API: { stub: true } }, // present so pinning keeps the entry
+      serviceBindings: {
+        DATA_SOURCE_API: (request) => new Response(`private:${new URL(request.url).hostname}`),
+        BASE44_PLATFORM_FETCH: (request) => new Response(`platform:${new URL(request.url).hostname}`),
+      },
     });
   });
 
