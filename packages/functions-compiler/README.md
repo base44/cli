@@ -327,6 +327,18 @@ a throw, leaves placement to Cloudflare. It runs in the Worker before the room e
 so it should be a pure function of `roomId`, such as a region the client put in the
 room name.
 
+## Deno WebSocket upgrades in functions
+
+`Deno.upgradeWebSocket` requires the original GET upgrade request in a
+`Deno.serve` handler. Return its response directly. The handler must first
+authorize the caller. Any selected protocol must appear in the client's
+offer. Only explicit `idleTimeout: 0` works. This adapter cannot send the
+control pings used by [Deno's default heartbeat](https://docs.deno.com/api/deno/websockets/).
+Do not disable timeouts on behalf of existing callers.
+
+The hosting platform must route authenticated WebSocket upgrades to the
+function. Existing deployments need to be rebuilt with this compiler.
+
 ## Workers compatibility for npm clients
 
 Two gaps in workerd break common Node-targeted npm packages, Stagehand among

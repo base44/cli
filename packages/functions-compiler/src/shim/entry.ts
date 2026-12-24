@@ -8,6 +8,7 @@ import { Buffer } from "node:buffer";
 
 import { installStaticEgressFetch } from "../static-egress";
 import { installStaticEgressTcp } from "../static-egress-tcp.js";
+import { handleUpgrade, upgradeWebSocket } from "./upgrade.js";
 
 installStaticEgressTcp();
 
@@ -43,11 +44,15 @@ function serve(arg1: unknown, arg2?: unknown) {
     throw new TypeError("Deno.serve: a request handler function is required");
   }
 
+  const onRequest: DenoServeHandler = (req, info) =>
+    req.headers.get("Upgrade")?.toLowerCase() === "websocket"
+      ? handleUpgrade(req, () => handler(req, info))
+      : handler(req, info);
   const ctx = initContext.getStore();
   if (ctx) {
-    ctx.handler = handler;
+    ctx.handler = onRequest;
   } else {
-    registeredHandler = handler;
+    registeredHandler = onRequest;
   }
 
   // A Worker has nothing to listen on; return an HttpServer-shaped stub.
@@ -63,6 +68,7 @@ function serve(arg1: unknown, arg2?: unknown) {
 const deno = Object.freeze({
   ...(ShimDeno as unknown as Record<string, unknown>),
   serve,
+  upgradeWebSocket,
 });
 
 (globalThis as unknown as { Deno: unknown }).Deno = deno;
