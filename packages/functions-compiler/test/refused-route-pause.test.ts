@@ -37,7 +37,6 @@ describe("pauseRefusedRoutes", () => {
     ["another method", `${API}/entities/Task`, { method: "POST" }],
     ["one record", `${API}/entities/Task/${ID}`, {}],
     ["distinct values", `${API}/entities/Task?distinct=status`, {}],
-    ["the next page of distinct values", `${API}/entities/Task?cursor=abc`, {}],
     ["the User entity", `${API}/entities/User`, {}],
     ["another caller", `${API}/entities/Task`, { headers: { Authorization: "Bearer other" } }],
     ["another API key", `${API}/entities/Task`, { headers: { api_key: "other" } }],
@@ -99,13 +98,11 @@ describe("pauseRefusedRoutes", () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it("holds back only the same page, because a cursor can continue distinct values", async () => {
-    const { send, paused } = setup({ ...LIMITED, "x-ratelimit-name": "entity_scan" });
+  it("holds back the next pages of a refused list", async () => {
+    const { send, paused } = setup();
     await paused(`${API}/entities/Task/v2/list?cursor=a`);
-    await paused(`${API}/entities/Task/v2/list?cursor=a`);
-    expect(send).toHaveBeenCalledTimes(1);
     await paused(`${API}/entities/Task/v2/list?cursor=b`);
-    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it("rejects a cancelled request at once, as fetch does", async () => {
