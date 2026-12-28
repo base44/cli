@@ -75,10 +75,27 @@ describe("pauseRefusedRoutes", () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps calling a function that passes on an entity refusal", async () => {
-    const { send, paused } = setup();
+  it.each([
+    ["its own refusal", { "retry-after": "30" }],
+    ["its own one-second refusal", { "retry-after": "1" }],
+    ["a refusal that ends at a date", { "retry-after": new Date(Date.now() + 60_000).toUTCString() }],
+    ["another limit's name", { "retry-after": "30", "x-ratelimit-name": "my_limit" }],
+    ["an entity refusal it passes on", LIMITED],
+  ])("holds back a function that answers with %s", async (_name, headers) => {
+    const { send, paused } = setup(headers);
     await paused(`${API}/functions/sync`, { method: "POST" });
-    await paused(`${API}/functions/sync`, { method: "POST" });
+    const again = await paused(`${API}/functions/sync`, { method: "POST" });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(again.status).toBe(429);
+  });
+
+  it.each([
+    ["a function's 429 without Retry-After", "functions/sync", {}],
+    ["an unnamed 429 from an integration endpoint", "integration-endpoints/Core", { "retry-after": "30" }],
+  ])("doesn't hold back after %s", async (_name, path, headers) => {
+    const { send, paused } = setup(headers as Record<string, string>);
+    await paused(`${API}/${path}`, { method: "POST" });
+    await paused(`${API}/${path}`, { method: "POST" });
     expect(send).toHaveBeenCalledTimes(2);
   });
 

@@ -373,9 +373,9 @@ output — loading a native binary and a WASM module at that consumer's startup
 whether it compiles or not.
 
 `src/refused-route-pause.ts` wraps the Worker's `fetch`: after the platform
-refuses an entity, function or integration call with a rate-limit 429, the same
-run gets that refusal locally for up to 5 seconds instead of sending the call again. It sits below the
-SDK, so it covers whatever SDK version a function pins.
+refuses an entity or integration call with a rate-limit 429, or a function
+answers with any 429 that has a `Retry-After`, the same run gets that refusal
+locally for up to 5 seconds instead of sending the call again. It sits below the SDK, so it covers whatever SDK version a function pins.
 
 **Do not reformat an asset.** Their text goes into the user's bundle, so
 whitespace is part of the emitted worker bytes — running Biome over

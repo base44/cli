@@ -49,16 +49,17 @@ function routeKey(input: RequestInfo | URL, init?: RequestInit): string | null {
   ].join("|");
 }
 
-function isPlatformRefusal(
-  input: RequestInfo | URL,
-  response: Response,
-): boolean {
-  const limit = response.headers.get("x-ratelimit-name");
-  if (response.status !== 429 || !limit) return false;
+function pauseMs(input: RequestInfo | URL, response: Response): number {
+  if (response.status !== 429) return 0;
+  const fromPlatform = response.headers.has("x-ratelimit-name");
   const url = new URL(input instanceof Request ? input.url : String(input));
-  return (
-    !FUNCTION_ROUTE.test(url.pathname) || limit === "backend_function_trigger"
-  );
+  if (!fromPlatform && !FUNCTION_ROUTE.test(url.pathname)) return 0;
+  const retryAfter = response.headers.get("retry-after") ?? "";
+  const seconds = Number(retryAfter);
+  const ms = Number.isNaN(seconds)
+    ? Date.parse(retryAfter) - Date.now()
+    : (fromPlatform ? seconds - 1 : seconds) * 1000;
+  return Math.min(ms, MAX_PAUSE_MS);
 }
 
 function wait(ms: number, signal?: AbortSignal | null): Promise<void> {
@@ -100,25 +101,23 @@ export function pauseRefusedRoutes(
 
     const sentAt = Date.now();
     const response = await send(input, init);
-    if (isPlatformRefusal(input as RequestInfo | URL, response)) {
-      const waitMs = (Number(response.headers.get("retry-after")) - 1) * 1000;
-      if (waitMs > 0) {
-        const tookMs = Math.min(
-          Math.max(Date.now() - sentAt, MIN_REFUSAL_MS),
-          MAX_PAUSE_MS,
-        );
-        const body = await response.clone().arrayBuffer();
-        const pauses =
-          pausesByInvocation.get(invocation) ?? new Map<string, Pause>();
-        pauses.set(key, {
-          until: Date.now() + Math.min(waitMs, MAX_PAUSE_MS),
-          tookMs,
-          status: response.status,
-          headers: [...response.headers],
-          body,
-        });
-        pausesByInvocation.set(invocation, pauses);
-      }
+    const waitMs = pauseMs(input as RequestInfo | URL, response);
+    if (waitMs > 0) {
+      const tookMs = Math.min(
+        Math.max(Date.now() - sentAt, MIN_REFUSAL_MS),
+        MAX_PAUSE_MS,
+      );
+      const body = await response.clone().arrayBuffer();
+      const pauses =
+        pausesByInvocation.get(invocation) ?? new Map<string, Pause>();
+      pauses.set(key, {
+        until: Date.now() + waitMs,
+        tookMs,
+        status: response.status,
+        headers: [...response.headers],
+        body,
+      });
+      pausesByInvocation.set(invocation, pauses);
     }
     return response;
   };
