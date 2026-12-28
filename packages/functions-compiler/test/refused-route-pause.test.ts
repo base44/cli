@@ -36,7 +36,6 @@ describe("pauseRefusedRoutes", () => {
   it.each([
     ["another method", `${API}/entities/Task`, { method: "POST" }],
     ["one record", `${API}/entities/Task/${ID}`, {}],
-    ["distinct values", `${API}/entities/Task?distinct=status`, {}],
     ["the User entity", `${API}/entities/User`, {}],
     ["another caller", `${API}/entities/Task`, { headers: { Authorization: "Bearer other" } }],
     ["another API key", `${API}/entities/Task`, { headers: { api_key: "other" } }],
@@ -98,11 +97,14 @@ describe("pauseRefusedRoutes", () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it("holds back the next pages of a refused list", async () => {
+  it("holds back the same route whatever the call asks for", async () => {
     const { send, paused } = setup();
-    await paused(`${API}/entities/Task/v2/list?cursor=a`);
-    await paused(`${API}/entities/Task/v2/list?cursor=b`);
+    await paused(`${API}/entities/Task?limit=10`);
+    await paused(`${API}/entities/Task?limit=10&skip=10`);
     expect(send).toHaveBeenCalledTimes(1);
+    await paused(`${API}/entities/Task`, { method: "POST", body: '{"title":"a"}' });
+    await paused(`${API}/entities/Task`, { method: "POST", body: '{"title":"b"}' });
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   it("rejects a cancelled request at once, as fetch does", async () => {

@@ -39,7 +39,6 @@ function routeKey(input: RequestInfo | URL, init?: RequestInit): string | null {
     area,
     area === "entities" && name !== "User" ? ":entity" : name,
     rest.replace(RECORD_ID, "/:id"),
-    url.searchParams.has("distinct"),
     url.searchParams.get("api_key"),
     headers.get("Authorization"),
     headers.get("api_key"),
