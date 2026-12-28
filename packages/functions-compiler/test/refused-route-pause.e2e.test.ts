@@ -1,21 +1,27 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 
 import { expect, it } from "vitest";
 
 import { bundleAppOrThrow } from "./helpers";
 import { runInWorkerd } from "./workerd";
 
-it("a function that loops over records stops calling a route the platform refused", async () => {
+it.each([
+  ["plain", (body: string) => body],
+  ["gzip", gzipSync],
+  ["br", brotliCompressSync],
+])("a function that loops over records stops calling a route the platform refused (%s)", async (encoding, encode) => {
   let received = 0;
   const server = createServer((_request, response) => {
     received += 1;
     const refused = received > 3;
     response.writeHead(refused ? 429 : 200, {
       "content-type": "application/json",
+      ...(encoding === "plain" ? {} : { "content-encoding": encoding }),
       ...(refused ? { "retry-after": "30", "x-ratelimit-name": "entity_get" } : {}),
     });
-    response.end(JSON.stringify(refused ? { message: "Rate limit exceeded" } : { id: "1" }));
+    response.end(encode(JSON.stringify(refused ? { message: "Rate limit exceeded" } : { id: "1" })));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
@@ -44,7 +50,7 @@ Deno.serve(async (req) => {
     const { text } = await runInWorkerd(code, {
       headers: {
         "Base44-Function-Name": "sync",
-        "Base44-App-Id": "app1",
+        "Base44-App-Id": "a".repeat(24),
         "Base44-Api-Url": `http://127.0.0.1:${port}`,
         "Base44-Service-Authorization": "Bearer service",
       },

@@ -4,8 +4,7 @@ const MAX_PAUSE_MS = 5_000;
 const MIN_REFUSAL_MS = 50;
 
 const GUARDED_ROUTE =
-  /^\/api\/(?:apps\/([^/]+)\/)?(entities|functions|integration-endpoints)\/([^/]+)(.*)$/;
-const FUNCTION_ROUTE = /^\/api\/(?:apps\/[^/]+\/)?functions\//;
+  /^\/api\/apps\/([0-9a-f]{24})\/(entities|integration-endpoints)\/([^/]+)(.*)$/i;
 const RECORD_ID = /\/[0-9a-f]{24}(?=\/|$)/gi;
 
 const NativeResponse = Response;
@@ -15,7 +14,7 @@ interface Pause {
   tookMs: number;
   status: number;
   headers: [string, string][];
-  body: string;
+  body: ArrayBuffer;
 }
 
 const pausesByInvocation = new WeakMap<object, Map<string, Pause>>();
@@ -40,24 +39,28 @@ function routeKey(input: RequestInfo | URL, init?: RequestInit): string | null {
     area === "entities" && name !== "User" ? ":entity" : name,
     rest.replace(RECORD_ID, "/:id"),
     url.searchParams.has("distinct"),
-    url.searchParams.has("cursor"),
+    url.searchParams.get("cursor"),
+    url.searchParams.get("api_key"),
     headers.get("Authorization"),
     headers.get("api_key"),
-    headers.get("X-App-Id"),
+    headers.get("Cookie"),
     headers.get("on-behalf-of"),
   ].join("|");
 }
 
-function isPlatformRefusal(
-  input: RequestInfo | URL,
-  response: Response,
-): boolean {
-  const limit = response.headers.get("x-ratelimit-name");
-  if (response.status !== 429 || !limit) return false;
-  const url = new URL(input instanceof Request ? input.url : String(input));
-  return (
-    !FUNCTION_ROUTE.test(url.pathname) || limit === "backend_function_trigger"
-  );
+function wait(ms: number, signal?: AbortSignal | null): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", abort, { once: true });
+  });
 }
 
 export function pauseRefusedRoutes(
@@ -72,7 +75,10 @@ export function pauseRefusedRoutes(
     const pause = pausesByInvocation.get(invocation)?.get(key);
     if (pause && Date.now() < pause.until) {
       // As slow as a real refusal, or a loop that skips failures would save fewer records.
-      await new Promise((resolve) => setTimeout(resolve, pause.tookMs));
+      await wait(
+        pause.tookMs,
+        init?.signal ?? (input instanceof Request ? input.signal : null),
+      );
       return new NativeResponse(pause.body, {
         status: pause.status,
         headers: pause.headers,
@@ -81,14 +87,14 @@ export function pauseRefusedRoutes(
 
     const sentAt = Date.now();
     const response = await send(input, init);
-    if (isPlatformRefusal(input as RequestInfo | URL, response)) {
+    if (response.status === 429 && response.headers.has("x-ratelimit-name")) {
       const waitMs = (Number(response.headers.get("retry-after")) - 1) * 1000;
       if (waitMs > 0) {
         const tookMs = Math.min(
           Math.max(Date.now() - sentAt, MIN_REFUSAL_MS),
           MAX_PAUSE_MS,
         );
-        const body = await response.clone().text();
+        const body = await response.clone().arrayBuffer();
         const pauses =
           pausesByInvocation.get(invocation) ?? new Map<string, Pause>();
         pauses.set(key, {

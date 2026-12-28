@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { pauseRefusedRoutes } from "../src/refused-route-pause";
 
-const API = "https://base44.app/api/apps/app1";
+const API = "https://base44.app/api/apps/aaaaaaaaaaaaaaaaaaaaaaaa";
 const ID = "0123456789abcdef01234567";
 const LIMITED = { "retry-after": "30", "x-ratelimit-name": "entity_list" };
 
@@ -41,8 +41,9 @@ describe("pauseRefusedRoutes", () => {
     ["the User entity", `${API}/entities/User`, {}],
     ["another caller", `${API}/entities/Task`, { headers: { Authorization: "Bearer other" } }],
     ["another API key", `${API}/entities/Task`, { headers: { api_key: "other" } }],
-    ["another app", "https://base44.app/api/apps/app2/entities/Task", {}],
-    ["another service", "https://example.com/v1/entities", {}],
+    ["another app", "https://base44.app/api/apps/bbbbbbbbbbbbbbbbbbbbbbbb/entities/Task", {}],
+    ["another API key in the address", `${API}/entities/Task?api_key=other`, {}],
+    ["another session cookie", `${API}/entities/Task`, { headers: { Cookie: "access_token=other" } }],
   ])("still sends a request for %s", async (_name, url, init) => {
     const { send, paused } = setup();
     await paused(`${API}/entities/Task`);
@@ -58,23 +59,38 @@ describe("pauseRefusedRoutes", () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it("ignores a 429 that doesn't come from the platform's limiter", async () => {
-    const { send, paused } = setup({ "retry-after": "30" });
-    await paused(`${API}/functions/sync`);
-    await paused(`${API}/functions/sync`);
+  it.each([
+    ["a function", `${API}/functions/sync`],
+    ["another service with a similar address", "https://example.com/api/entities/Task"],
+  ])("never holds back a call to %s", async (_name, url) => {
+    const { send, paused } = setup({ ...LIMITED, "x-ratelimit-name": "backend_function_trigger" });
+    await paused(url);
+    await paused(url);
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps calling a function that passes on a refusal it got itself", async () => {
-    const relayed = setup();
-    await relayed.paused(`${API}/functions/sync`);
-    await relayed.paused(`${API}/functions/sync`);
-    expect(relayed.send).toHaveBeenCalledTimes(2);
+  it("holds back only the same page, because a cursor can continue distinct values", async () => {
+    const { send, paused } = setup({ ...LIMITED, "x-ratelimit-name": "entity_scan" });
+    await paused(`${API}/entities/Task/v2/list?cursor=a`);
+    await paused(`${API}/entities/Task/v2/list?cursor=a`);
+    expect(send).toHaveBeenCalledTimes(1);
+    await paused(`${API}/entities/Task/v2/list?cursor=b`);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
 
-    const refused = setup({ ...LIMITED, "x-ratelimit-name": "backend_function_trigger" });
-    await refused.paused(`${API}/functions/sync`);
-    await refused.paused(`${API}/functions/sync`);
-    expect(refused.send).toHaveBeenCalledTimes(1);
+  it("rejects a cancelled request at once, as fetch does", async () => {
+    const { send, paused } = setup();
+    const refuse = send.getMockImplementation()!;
+    send.mockImplementation(async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return refuse(...args);
+    });
+    await paused(`${API}/entities/Task`);
+    const start = Date.now();
+    await expect(paused(`${API}/entities/Task`, { signal: AbortSignal.abort() })).rejects.toThrow("aborted");
+    const request = new Request(`${API}/entities/Task`, { signal: AbortSignal.timeout(20) });
+    await expect(paused(request)).rejects.toThrow("timeout");
+    expect(Date.now() - start).toBeLessThan(200);
   });
 
   it("takes as long to refuse as the platform did, so a loop doesn't rush through its items", async () => {
