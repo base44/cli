@@ -4,7 +4,8 @@ const MAX_PAUSE_MS = 5_000;
 const MIN_REFUSAL_MS = 50;
 
 const GUARDED_ROUTE =
-  /^\/api\/apps\/([0-9a-f]{24})\/(entities|integration-endpoints)\/([^/]+)(.*)$/i;
+  /^\/api\/apps\/([0-9a-f]{24})\/(entities|functions|integration-endpoints)\/([^/]+)(.*)$/i;
+const FUNCTION_ROUTE = /^\/api\/apps\/[0-9a-f]{24}\/functions\//i;
 const RECORD_ID = /\/[0-9a-f]{24}(?=\/|$)/gi;
 
 const NativeResponse = Response;
@@ -48,6 +49,18 @@ function routeKey(input: RequestInfo | URL, init?: RequestInit): string | null {
   ].join("|");
 }
 
+function isPlatformRefusal(
+  input: RequestInfo | URL,
+  response: Response,
+): boolean {
+  const limit = response.headers.get("x-ratelimit-name");
+  if (response.status !== 429 || !limit) return false;
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  return (
+    !FUNCTION_ROUTE.test(url.pathname) || limit === "backend_function_trigger"
+  );
+}
+
 function wait(ms: number, signal?: AbortSignal | null): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
@@ -87,7 +100,7 @@ export function pauseRefusedRoutes(
 
     const sentAt = Date.now();
     const response = await send(input, init);
-    if (response.status === 429 && response.headers.has("x-ratelimit-name")) {
+    if (isPlatformRefusal(input as RequestInfo | URL, response)) {
       const waitMs = (Number(response.headers.get("retry-after")) - 1) * 1000;
       if (waitMs > 0) {
         const tookMs = Math.min(

@@ -59,13 +59,26 @@ describe("pauseRefusedRoutes", () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it.each([
-    ["a function", `${API}/functions/sync`],
-    ["another service with a similar address", "https://example.com/api/entities/Task"],
-  ])("never holds back a call to %s", async (_name, url) => {
+  it("never holds back another service with a similar address", async () => {
+    const { send, paused } = setup();
+    await paused("https://example.com/api/entities/Task");
+    await paused("https://example.com/api/entities/Task");
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds back only the function that was refused", async () => {
     const { send, paused } = setup({ ...LIMITED, "x-ratelimit-name": "backend_function_trigger" });
-    await paused(url);
-    await paused(url);
+    await paused(`${API}/functions/sync`, { method: "POST" });
+    await paused(`${API}/functions/sync`, { method: "POST" });
+    expect(send).toHaveBeenCalledTimes(1);
+    await paused(`${API}/functions/other`, { method: "POST" });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps calling a function that passes on an entity refusal", async () => {
+    const { send, paused } = setup();
+    await paused(`${API}/functions/sync`, { method: "POST" });
+    await paused(`${API}/functions/sync`, { method: "POST" });
     expect(send).toHaveBeenCalledTimes(2);
   });
 
