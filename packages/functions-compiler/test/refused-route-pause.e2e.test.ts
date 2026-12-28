@@ -1,4 +1,3 @@
-/** The SDK version existing functions pin, compiled as in production and run in workerd. */
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
