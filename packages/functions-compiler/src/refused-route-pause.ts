@@ -5,8 +5,8 @@ import { currentWorkerRuntimeContext } from "base44:internal/runtime-context";
  * a slot frees up: one probe every few seconds costs little and loses no accepted requests.
  */
 const MAX_PAUSE_MS = 5_000;
-/** A local refusal takes about as long as the server's, so a retry loop can't spin. */
-const LOCAL_REFUSAL_DELAY_MS = 50;
+/** Shortest local refusal, so a retry loop can't spin. */
+const MIN_REFUSAL_MS = 50;
 
 /** Base44 API routes whose limit depends only on the caller and the route, never on the body. */
 const GUARDED_ROUTE =
@@ -18,6 +18,8 @@ const NativeResponse = Response;
 
 interface Pause {
   until: number;
+  /** How long the platform took to refuse. */
+  tookMs: number;
   status: number;
   headers: [string, string][];
   body: string;
@@ -93,25 +95,31 @@ export function pauseRefusedRoutes(
 
     const pause = pausesByInvocation.get(invocation)?.get(key);
     if (pause && Date.now() < pause.until) {
-      await new Promise((resolve) =>
-        setTimeout(resolve, LOCAL_REFUSAL_DELAY_MS),
-      );
+      // As slow as the platform's own refusal: a loop that skips failures would otherwise run
+      // through its items before the limit frees up, and save fewer of them.
+      await new Promise((resolve) => setTimeout(resolve, pause.tookMs));
       return new NativeResponse(pause.body, {
         status: pause.status,
         headers: pause.headers,
       });
     }
 
+    const sentAt = Date.now();
     const response = await send(input, init);
     if (isPlatformRefusal(input as RequestInfo | URL, response)) {
       // Retry-After is rounded up, so wait a second less than it says.
       const waitMs = (Number(response.headers.get("retry-after")) - 1) * 1000;
       if (waitMs > 0) {
+        const tookMs = Math.min(
+          Math.max(Date.now() - sentAt, MIN_REFUSAL_MS),
+          MAX_PAUSE_MS,
+        );
         const body = await response.clone().text();
         const pauses =
           pausesByInvocation.get(invocation) ?? new Map<string, Pause>();
         pauses.set(key, {
           until: Date.now() + Math.min(waitMs, MAX_PAUSE_MS),
+          tookMs,
           status: response.status,
           headers: [...response.headers],
           body,

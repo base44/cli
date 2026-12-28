@@ -77,6 +77,20 @@ describe("pauseRefusedRoutes", () => {
     expect(refused.send).toHaveBeenCalledTimes(1);
   });
 
+  it("takes as long to refuse as the platform did, so a loop doesn't rush through its items", async () => {
+    const { send, paused } = setup();
+    const refuse = send.getMockImplementation()!;
+    send.mockImplementation(async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return refuse(...args);
+    });
+    await paused(`${API}/entities/Task`);
+    const start = Date.now();
+    await paused(`${API}/entities/Task`);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(Date.now() - start).toBeGreaterThanOrEqual(190);
+  });
+
   it("asks the platform again within seconds, whatever Retry-After says", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
