@@ -11,6 +11,7 @@ const LOCAL_REFUSAL_DELAY_MS = 50;
 /** Base44 API routes whose limit depends only on the caller and the route, never on the body. */
 const GUARDED_ROUTE =
   /^\/api\/(?:apps\/([^/]+)\/)?(entities|functions|integration-endpoints)\/([^/]+)(.*)$/;
+const FUNCTION_ROUTE = /^\/api\/(?:apps\/[^/]+\/)?functions\//;
 const RECORD_ID = /\/[0-9a-f]{24}(?=\/|$)/gi;
 
 const NativeResponse = Response;
@@ -51,10 +52,29 @@ function routeKey(input: RequestInfo | URL, init?: RequestInit): string | null {
     area === "entities" && name !== "User" ? ":entity" : name,
     rest.replace(RECORD_ID, "/:id"),
     url.searchParams.has("distinct"),
+    // A cursor can continue a distinct read without saying so.
+    url.searchParams.has("cursor"),
     headers.get("Authorization"),
     headers.get("api_key"),
+    headers.get("X-App-Id"),
     headers.get("on-behalf-of"),
   ].join("|");
+}
+
+/**
+ * Whether the platform's own limiter refused this route. An invoked function can answer 429 too, or
+ * pass on a refusal it got itself, which says nothing about the next call to that function.
+ */
+function isPlatformRefusal(
+  input: RequestInfo | URL,
+  response: Response,
+): boolean {
+  const limit = response.headers.get("x-ratelimit-name");
+  if (response.status !== 429 || !limit) return false;
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  return (
+    !FUNCTION_ROUTE.test(url.pathname) || limit === "backend_function_trigger"
+  );
 }
 
 /**
@@ -83,8 +103,7 @@ export function pauseRefusedRoutes(
     }
 
     const response = await send(input, init);
-    // Only the platform's own limiter names the limit; an invoked function can answer 429 too.
-    if (response.status === 429 && response.headers.has("x-ratelimit-name")) {
+    if (isPlatformRefusal(input as RequestInfo | URL, response)) {
       // Retry-After is rounded up, so wait a second less than it says.
       const waitMs = (Number(response.headers.get("retry-after")) - 1) * 1000;
       if (waitMs > 0) {

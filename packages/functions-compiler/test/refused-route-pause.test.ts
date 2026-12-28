@@ -37,6 +37,7 @@ describe("pauseRefusedRoutes", () => {
     ["another method", `${API}/entities/Task`, { method: "POST" }],
     ["one record", `${API}/entities/Task/${ID}`, {}],
     ["distinct values", `${API}/entities/Task?distinct=status`, {}],
+    ["the next page of distinct values", `${API}/entities/Task?cursor=abc`, {}],
     ["the User entity", `${API}/entities/User`, {}],
     ["another caller", `${API}/entities/Task`, { headers: { Authorization: "Bearer other" } }],
     ["another API key", `${API}/entities/Task`, { headers: { api_key: "other" } }],
@@ -62,6 +63,18 @@ describe("pauseRefusedRoutes", () => {
     await paused(`${API}/functions/sync`);
     await paused(`${API}/functions/sync`);
     expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps calling a function that passes on a refusal it got itself", async () => {
+    const relayed = setup();
+    await relayed.paused(`${API}/functions/sync`);
+    await relayed.paused(`${API}/functions/sync`);
+    expect(relayed.send).toHaveBeenCalledTimes(2);
+
+    const refused = setup({ ...LIMITED, "x-ratelimit-name": "backend_function_trigger" });
+    await refused.paused(`${API}/functions/sync`);
+    await refused.paused(`${API}/functions/sync`);
+    expect(refused.send).toHaveBeenCalledTimes(1);
   });
 
   it("asks the platform again within seconds, whatever Retry-After says", async () => {
