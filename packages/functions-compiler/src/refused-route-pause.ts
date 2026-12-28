@@ -10,7 +10,7 @@ const LOCAL_REFUSAL_DELAY_MS = 50;
 
 /** Base44 API routes whose limit depends only on the caller and the route, never on the body. */
 const GUARDED_ROUTE =
-  /^\/api\/(?:apps\/[^/]+\/)?(entities|functions|integration-endpoints)\/([^/]+)(.*)$/;
+  /^\/api\/(?:apps\/([^/]+)\/)?(entities|functions|integration-endpoints)\/([^/]+)(.*)$/;
 const RECORD_ID = /\/[0-9a-f]{24}(?=\/|$)/gi;
 
 const NativeResponse = Response;
@@ -41,16 +41,18 @@ function routeKey(input: RequestInfo | URL, init?: RequestInit): string | null {
   }
   const match = GUARDED_ROUTE.exec(url.pathname);
   if (!match) return null;
-  const [, area, name, rest] = match;
+  const [, app, area, name, rest] = match;
   const headers = new Headers(init?.headers ?? request?.headers);
   return [
     init?.method ?? request?.method ?? "GET",
     url.origin,
+    app,
     area,
     area === "entities" && name !== "User" ? ":entity" : name,
     rest.replace(RECORD_ID, "/:id"),
     url.searchParams.has("distinct"),
     headers.get("Authorization"),
+    headers.get("api_key"),
     headers.get("on-behalf-of"),
   ].join("|");
 }

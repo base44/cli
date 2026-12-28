@@ -39,6 +39,8 @@ describe("pauseRefusedRoutes", () => {
     ["distinct values", `${API}/entities/Task?distinct=status`, {}],
     ["the User entity", `${API}/entities/User`, {}],
     ["another caller", `${API}/entities/Task`, { headers: { Authorization: "Bearer other" } }],
+    ["another API key", `${API}/entities/Task`, { headers: { api_key: "other" } }],
+    ["another app", "https://base44.app/api/apps/app2/entities/Task", {}],
     ["another service", "https://example.com/v1/entities", {}],
   ])("still sends a request for %s", async (_name, url, init) => {
     const { send, paused } = setup();
