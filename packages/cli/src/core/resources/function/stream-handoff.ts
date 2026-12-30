@@ -8,9 +8,14 @@ import {
 
 const MAX_OVERLAP_IDS = 8192;
 
-async function readOne(stream: LogStream): Promise<StreamEvent | undefined> {
-  const result = await stream.events.next().catch(() => undefined);
-  return result?.done ? undefined : result?.value;
+async function readNonPing(
+  stream: LogStream,
+): Promise<StreamEvent | undefined> {
+  while (true) {
+    const result = await stream.events.next().catch(() => undefined);
+    if (!result || result.done) return;
+    if (result.value.kind !== "ping") return result.value;
+  }
 }
 
 // Both subscriptions see Redis publications in order. Wait for a common
@@ -27,7 +32,7 @@ async function prepare(
     if (next.kind === "refused") return;
     if (next.kind === "transient") continue;
     const timeout = setTimeout(next.abort, 10_000);
-    const first = await readOne(next);
+    const first = await readNonPing(next);
     clearTimeout(timeout);
     if (first?.kind !== "ready") {
       next.abort();
@@ -35,7 +40,7 @@ async function prepare(
       continue;
     }
     overlap.ready = true;
-    const head = await readOne(next);
+    const head = await readNonPing(next);
     if (head && head.kind !== "end") {
       if (head.kind === "log") {
         overlap.firstId = head.id;

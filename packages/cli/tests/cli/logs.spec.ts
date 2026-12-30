@@ -487,7 +487,12 @@ describe("logs command", () => {
         }
         sendOverlap();
         res.write(
-          ready + row("3", "same") + row("4", "same") + row("5", "after"),
+          ": ping\n\n" +
+            ready +
+            ": ping\n\n" +
+            row("3", "same") +
+            row("4", "same") +
+            row("5", "after"),
         );
       },
     );
