@@ -84,12 +84,12 @@ export const CreateProjectResponseSchema = z.looseObject({
 export const AppDetailSchema = z
   .looseObject({
     id: z.string(),
-    name: z.string().optional(),
+    name: z.string().nullish(),
     organization_id: z.string().nullish(),
   })
   .transform((data) => ({
     id: data.id,
-    name: data.name,
+    name: data.name ?? undefined,
     organizationId: data.organization_id ?? undefined,
   }));
 
@@ -100,13 +100,13 @@ export const ProjectSchema = z
     id: z.string(),
     name: z.string(),
     user_description: z.string().optional().nullable(),
-    is_managed_source_code: z.boolean().optional(),
+    is_managed_source_code: z.boolean().nullish(),
   })
   .transform((data) => ({
     id: data.id,
     name: data.name,
     userDescription: data.user_description,
-    isManagedSourceCode: data.is_managed_source_code,
+    isManagedSourceCode: data.is_managed_source_code ?? undefined,
   }));
 
 export type Project = z.infer<typeof ProjectSchema>;

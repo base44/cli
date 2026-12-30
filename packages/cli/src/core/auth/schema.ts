@@ -45,21 +45,21 @@ export const TokenResponseSchema = z
       .int()
       .positive("Expires in must be a positive integer"),
     refresh_token: z.string().min(1, "Refresh token cannot be empty"),
-    scope: z.string().optional(),
+    scope: z.string().nullish(),
   })
   .transform((data) => ({
     accessToken: data.access_token,
     tokenType: data.token_type,
     expiresIn: data.expires_in,
     refreshToken: data.refresh_token,
-    scope: data.scope,
+    scope: data.scope ?? undefined,
   }));
 
 export type TokenResponse = z.infer<typeof TokenResponseSchema>;
 
 export const OAuthErrorSchema = z.object({
   error: z.string(),
-  error_description: z.string().optional(),
+  error_description: z.string().nullish(),
 });
 
 export const UserInfoSchema = z.object({
