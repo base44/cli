@@ -526,7 +526,10 @@ describe("logs command", () => {
     }
   });
 
-  it("warns when the primary drops before a shared ID and keeps the ready replacement", async () => {
+  it.each([
+    "disconnected",
+    "expired",
+  ])("warns when a busy primary %s without a shared ID and keeps the replacement", async (ending) => {
     await t.givenLoggedInWithProject(fixture("basic"));
     const row = (id: string) =>
       `id: ${id}\ndata: ${JSON.stringify({ time: "t", level: "info", function: "fn", message: id })}\n\n`;
@@ -541,7 +544,14 @@ describe("logs command", () => {
         res.write("event: ready\ndata: {}\n\n");
         if (requests === 1) {
           res.write("event: rotate\ndata: {}\n\n");
-          interrupt = () => res.destroy();
+          interrupt = () => {
+            if (ending === "disconnected") res.destroy();
+            else
+              res.end(
+                row("primary-only") +
+                  'event: end\ndata: {"reason":"stream_lifetime","retriable":true}\n\n',
+              );
+          };
         } else {
           res.write(row("successor-only"));
           setTimeout(() => interrupt?.(), 200);

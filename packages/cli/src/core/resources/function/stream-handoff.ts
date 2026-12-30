@@ -122,12 +122,10 @@ export async function* followHandoffs(
       if (end) yield end;
       return;
     }
-    if (
-      end?.end.reason !== "stream_lifetime" &&
-      !(overlap.firstId && overlap.seen.has(overlap.firstId))
-    ) {
-      onPossibleGap();
-    }
+    const quietExpiry =
+      end?.end.reason === "stream_lifetime" && overlap.seen.size === 0;
+    const caughtUp = overlap.firstId && overlap.seen.has(overlap.firstId);
+    if (!caughtUp && !quietExpiry) onPossibleGap();
     previous = overlap.seen;
     stream = next;
   }
