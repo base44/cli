@@ -1,3 +1,4 @@
+import { getRuntimeManifest } from "base44:private-data-sources/runtime-manifest-store";
 import { workerEnvironment } from "./private-data-sources/runtime-environment";
 import { STATIC_EGRESS_ARTIFACT_MARKER } from "./static-egress-marker";
 
@@ -10,7 +11,7 @@ const STATIC_EGRESS_ENABLED_ENV = "BASE44_STATIC_EGRESS_ENABLED";
 
 const STATIC_EGRESS_DIAGNOSTIC_LIMIT = 5;
 
-interface FetchBinding {
+export interface FetchBinding {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
 }
 
@@ -49,7 +50,7 @@ function logStaticEgressDecision(
   }));
 }
 
-function hasFetch(value: unknown): value is FetchBinding {
+export function hasFetch(value: unknown): value is FetchBinding {
   return (
     value !== null &&
     typeof value === "object" &&
@@ -61,22 +62,34 @@ function isEnabled(value: unknown): boolean {
   return value === "1";
 }
 
-function privateDataSourceHosts(raw: unknown): Set<string> {
-  if (typeof raw !== "string" || !raw) return new Set();
+// The activation manifest can contain credentials. Never hand it to app-patched
+// JSON.parse or array methods when checking a destination.
+const parseManifest = JSON.parse;
+const isArray = Array.isArray;
+
+export function isPrivateSource(hostname: string | null, env: Record<string, unknown>): boolean {
+  const raw = getRuntimeManifest() ?? env[PRIVATE_DATA_SOURCES_MANIFEST_ENV];
+  if (typeof raw !== "string" || !raw) return false;
   try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    return new Set(
-      parsed.flatMap((entry) => {
-        if (entry === null || typeof entry !== "object") return [];
-        const host = (entry as { host?: unknown }).host;
-        return typeof host === "string" && host
-          ? [normalizeHostname(host)]
-          : [];
-      }),
-    );
+    const entries: unknown = parseManifest(raw);
+    if (!isArray(entries)) return false;
+    for (let i = 0; i < entries.length; i++) {
+      const host = entries[i]?.host;
+      if (typeof host === "string" && privateSourceHostname(host) === hostname) return true;
+    }
+    return false;
   } catch {
-    return new Set();
+    return false;
+  }
+}
+
+// Manifest hosts can be Unicode or uncompressed IPv6. Match the URL parser used by fetch.
+function privateSourceHostname(host: string): string {
+  const authority = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  try {
+    return normalizeHostname(new URL(`https://${authority}`).hostname);
+  } catch {
+    return normalizeHostname(host);
   }
 }
 
@@ -99,7 +112,7 @@ function normalizeHostname(host: string): string {
   return host.toLowerCase().replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "");
 }
 
-function targetHostname(input: RequestInfo | URL): string | null {
+export function targetHostname(input: RequestInfo | URL): string | null {
   try {
     const raw =
       input instanceof URL
@@ -149,15 +162,12 @@ export function createRequestScopedStaticEgressFetch(
       return originalFetch(input, init);
     }
 
-    const excludedHosts = new Set([
-      ...privateDataSourceHosts(env[PRIVATE_DATA_SOURCES_MANIFEST_ENV]),
-      ...configuredExcludedHosts(env[STATIC_EGRESS_EXCLUDED_HOSTS_ENV]),
-    ]);
+    const excludedHosts = configuredExcludedHosts(env[STATIC_EGRESS_EXCLUDED_HOSTS_ENV]);
     // A leading dot excludes both the apps-domain apex and its subdomains.
     // Per-request custom-domain Base44-Api-Url values cannot be represented by
     // the static workspace binding and continue through dedicated egress.
     const hostname = targetHostname(input);
-    if (hostname !== null && isExcludedHostname(hostname, excludedHosts)) {
+    if (hostname !== null && (isExcludedHostname(hostname, excludedHosts) || isPrivateSource(hostname, env))) {
       logStaticEgressDecision("excluded", input, binding, enableSecret);
       return originalFetch(input, init);
     }

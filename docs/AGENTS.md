@@ -30,6 +30,8 @@ packages/cli/src/
 └── cli/            # UI: commands, telemetry, utils (runCommand, runTask, theme, banner)
 ```
 
+The generated function and Actor entries install request-scoped [fetch routing](../packages/functions-compiler/README.md#fetch-routing). Keep the platform binding behind dedicated egress and inside telemetry.
+
 ### Distribution
 
 Near-zero-dependency npm package. Runtime dependencies are bundled into `dist/index.js` at build time and go in `devDependencies` — with one deliberate exception: the local workerd function runtime (`miniflare`, `esbuild`, `@deno/loader`) ships native binaries/WASM that cannot be bundled, so those three are real `dependencies`, marked external in the build, and imported dynamically only when `base44 dev` runs functions or `base44 publish` compiles them. `@base44/functions-compiler` is bundled from its source (the CLI's tsconfig maps it to `packages/functions-compiler/src`), and itself imports `esbuild` and `@deno/loader` only on first use. Standalone binaries are also built for Homebrew / direct download via `bun run build:binaries` (see [Binary distribution](binary-distribution.md)); they exclude the workerd runtime, so `base44 dev` falls back to the Deno runtime there and `base44 publish` refuses an app with functions.
