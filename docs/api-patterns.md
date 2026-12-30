@@ -166,3 +166,14 @@ This pattern ensures:
 - HTTP errors are converted to structured `ApiError` instances with status codes
 - 401 errors automatically hint the user to run `base44 login`
 - Response data is validated with Zod before use
+
+## Live function logs
+
+`logs --follow` opts in to `X-Base44-Log-Handoff: 1` in
+`src/core/resources/function/stream-api.ts`. On `rotate`, open one replacement
+with the same filters while reading the current stream. Wait for `ready` and a
+shared SSE ID before retiring a busy stream. A quiet stream can reach its
+scheduled end while its replacement is ready. IDs apply only to live delivery.
+Keep them out of stdout and never merge rows by timestamp or text.
+If there is a break in coverage, warn on stderr and reconnect. Older servers
+skip the handoff. `--since` selects the separate polling path.

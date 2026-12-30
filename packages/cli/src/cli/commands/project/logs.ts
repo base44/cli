@@ -10,6 +10,7 @@ import type {
   FunctionLogsResponse,
   LogEnv,
   LogLevel,
+  LogStream,
   LogStreamAttempt,
   LogStreamFilters,
   StreamEndEvent,
@@ -23,6 +24,7 @@ import {
   listDeployedFunctions,
   openLogStream,
 } from "@/core/resources/function/index.js";
+import { followHandoffs } from "@/core/resources/function/stream-handoff.js";
 
 interface LogsOptions {
   function?: string;
@@ -157,10 +159,11 @@ export async function printStreamUntilEnd(
   let provedAlive = false;
   try {
     for await (const event of stream) {
+      if (event.kind === "ready") continue;
       provedAlive = true;
       if (event.kind === "end")
         return { lastTime, provedAlive, end: event.end };
-      if (event.kind === "ping") continue;
+      if (event.kind !== "log") continue;
       if (levelFilter && event.log.level !== levelFilter) continue;
       writeFollowLine(streamEventToLogEntry(event.log), jsonMode);
       if (event.log.time > lastTime) lastTime = event.log.time;
@@ -194,17 +197,20 @@ async function connectWhileTransientlyUnavailable(
 }
 
 async function streamUntilExhausted(
-  firstStream: AsyncGenerator<StreamEvent>,
+  firstStream: LogStream,
   filters: LogStreamFilters,
   options: LogsOptions,
   jsonMode: boolean,
+  logger: Logger,
 ): Promise<void> {
-  let events = firstStream;
+  let stream = firstStream;
   let lastTime = "";
   let dropsSinceLastEvent = 0;
   while (true) {
     const ending = await printStreamUntilEnd(
-      events,
+      followHandoffs(stream, filters, () =>
+        logger.warn("Live log stream interrupted. Some lines may be missing."),
+      ),
       options.level,
       jsonMode,
       lastTime,
@@ -220,10 +226,13 @@ async function streamUntilExhausted(
       );
       if (shouldGiveUpStreaming(dropsSinceLastEvent)) return;
     }
+    logger.warn(
+      "Live log stream interrupted. Some lines may be missing. Reconnecting…",
+    );
     await delay(STREAM_RECONNECT_DELAY_MS);
     const reopened = await connectWhileTransientlyUnavailable(filters);
     if (reopened.kind !== "stream") return;
-    events = reopened.events;
+    stream = reopened;
   }
 }
 
@@ -276,7 +285,7 @@ async function followLogs(
       boundaryKeys: new Set(),
     });
   }
-  await streamUntilExhausted(opened.events, filters, options, jsonMode);
+  await streamUntilExhausted(opened, filters, options, jsonMode, logger);
   throw streamLostError();
 }
 

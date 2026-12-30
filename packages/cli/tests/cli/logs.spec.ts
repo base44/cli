@@ -172,6 +172,31 @@ async function collect(sse: string) {
 }
 
 describe("readStreamEvents (keepalive comments)", () => {
+  it("keeps ids scoped to a single row across split chunks and old publishers", async () => {
+    const data =
+      'data: {"time":"t","message":"same","function":null,"level":"info"}\n\n';
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of [
+          "id: ab",
+          "c\r\n",
+          data,
+          "id: bad\n",
+          "data: invalid\n\n",
+          data,
+        ]) {
+          controller.enqueue(new TextEncoder().encode(chunk));
+        }
+        controller.close();
+      },
+    });
+    const ids = [];
+    for await (const event of readStreamEvents(body)) {
+      if (event.kind === "log") ids.push(event.id);
+    }
+    expect(ids).toEqual(["abc", undefined]);
+  });
+
   it("surfaces a keepalive comment as a ping", async () => {
     expect(await collect(": ping\n\n")).toEqual([{ kind: "ping" }]);
   });
@@ -437,6 +462,167 @@ describe("logs command", () => {
 
     t.expectResult(result).toSucceed();
     t.expectResult(result).toContain("No production logs found");
+  });
+
+  it("opens the successor before expiry and prints each shared event once", async () => {
+    await t.givenLoggedInWithProject(fixture("basic"));
+    const row = (id: string, message: string) =>
+      `id: ${id}\ndata: ${JSON.stringify({ time: "2026-01-01T00:00:00Z", level: "info", function: "fn", message })}\n\n`;
+    const ready = "event: ready\ndata: {}\n\n";
+    let sendOverlap: (() => void) | undefined;
+    const queries: unknown[] = [];
+    t.api.mockRoute(
+      "GET",
+      "/api/apps/:id/functions-mgmt/logs/stream",
+      (req, res) => {
+        queries.push(req.query);
+        res.type("text/event-stream");
+        if (!sendOverlap) {
+          res.write(`${ready}${row("1", "before")}event: rotate\ndata: {}\n\n`);
+          sendOverlap = () =>
+            res.write(
+              row("2", "connecting") + row("3", "same") + row("4", "same"),
+            );
+          return;
+        }
+        sendOverlap();
+        res.write(
+          ": ping\n\n" +
+            ready +
+            ": ping\n\n" +
+            row("3", "same") +
+            row("4", "same") +
+            row("5", "after"),
+        );
+      },
+    );
+    const handle = await t.runLive(
+      "logs",
+      "--function",
+      "fn",
+      "--env",
+      "prod",
+      "--follow",
+      "--json",
+    );
+    try {
+      await handle.waitForOutput("after");
+      const rows = handle.stdout
+        .join("")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(rows.map((row) => row.message)).toEqual([
+        "[fn] before",
+        "[fn] connecting",
+        "[fn] same",
+        "[fn] same",
+        "[fn] after",
+      ]);
+      expect(queries).toEqual(Array(2).fill({ function: "fn", env: "prod" }));
+      expect(rows[0]).not.toHaveProperty("id");
+    } finally {
+      await handle.stop();
+    }
+  });
+
+  it.each([
+    "disconnected",
+    "expired",
+  ])("warns when a busy primary %s without a shared ID and keeps the replacement", async (ending) => {
+    await t.givenLoggedInWithProject(fixture("basic"));
+    const row = (id: string) =>
+      `id: ${id}\ndata: ${JSON.stringify({ time: "t", level: "info", function: "fn", message: id })}\n\n`;
+    let requests = 0;
+    let interrupt: (() => void) | undefined;
+    t.api.mockRoute(
+      "GET",
+      "/api/apps/:id/functions-mgmt/logs/stream",
+      (_req, res) => {
+        requests++;
+        res.type("text/event-stream");
+        res.write("event: ready\ndata: {}\n\n");
+        if (requests === 1) {
+          res.write("event: rotate\ndata: {}\n\n");
+          interrupt = () => {
+            if (ending === "disconnected") res.destroy();
+            else
+              res.end(
+                row("primary-only") +
+                  'event: end\ndata: {"reason":"stream_lifetime","retriable":true}\n\n',
+              );
+          };
+        } else {
+          res.write(row("successor-only"));
+          setTimeout(() => interrupt?.(), 200);
+        }
+      },
+    );
+    const handle = await t.runLive(
+      "logs",
+      "--function",
+      "fn",
+      "--follow",
+      "--json",
+    );
+    try {
+      await handle.waitForOutput("successor-only");
+      expect(handle.stderr.join("")).toContain("may be missing");
+      expect(requests).toBe(2);
+    } finally {
+      await handle.stop();
+    }
+  });
+
+  it("keeps printing from the primary after a refused replacement and warns if coverage breaks", async () => {
+    await t.givenLoggedInWithProject(fixture("basic"));
+    const row = (message: string) =>
+      `id: ${message}\ndata: ${JSON.stringify({ time: "t", level: "info", function: "fn", message })}\n\n`;
+    let closePrimary: (() => void) | undefined;
+    let requests = 0;
+    t.api.mockRoute(
+      "GET",
+      "/api/apps/:id/functions-mgmt/logs/stream",
+      (_req, res) => {
+        requests++;
+        if (requests === 2) {
+          res.sendStatus(403);
+          closePrimary?.();
+          return;
+        }
+        res.type("text/event-stream");
+        res.write("event: ready\ndata: {}\n\n");
+        if (requests === 1) {
+          res.write("event: rotate\ndata: {}\n\n");
+          closePrimary = () =>
+            res.end(
+              `${row("still-live")}event: end\ndata: {"reason":"stream_lifetime","retriable":true}\n\n`,
+            );
+        } else {
+          res.write(row("recovered"));
+        }
+      },
+    );
+    const handle = await t.runLive(
+      "logs",
+      "--function",
+      "fn",
+      "--follow",
+      "--json",
+    );
+    try {
+      await handle.waitForOutput("recovered");
+      expect(handle.stderr.join("")).toContain("may be missing");
+      expect(
+        handle.stdout
+          .join("")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line).message),
+      ).toEqual(["[fn] still-live", "[fn] recovered"]);
+    } finally {
+      await handle.stop();
+    }
   });
 
   it("polls without trying to stream when --follow is combined with --since", async () => {
