@@ -353,7 +353,7 @@ them, and the compiler closes both for every function and actor:
 | `src/bundler.ts` | Single-function and combined-app compilation, error attribution |
 | `src/deno-bundle.ts`, `src/esbuild/` | esbuild execution and the resolver/virtual-module plugins |
 | `src/worker-entry.ts`, `src/actor-compat.ts` | Generated worker entry and the Actor wrapper |
-| `src/shim/`, `src/static-egress.ts` | Shim sources — esbuild inputs for `build:shim`, never imported |
+| `src/shim/`, `src/static-egress.ts`, `src/refused-route-pause.ts` | Shim sources — esbuild inputs for `build:shim`, never imported |
 | `src/runtime/`, `src/runtime-context.ts`, `src/private-data-sources/` | Compile-time assets read as **text** and injected into the user bundle |
 
 The compile-time assets must stay TypeScript: the virtual plugins load them
@@ -371,6 +371,11 @@ with the modules that call them. A consumer that bundles the compiler keeps
 both external, and a bundler hoists an external's ESM import to the top of its
 output — loading a native binary and a WASM module at that consumer's startup
 whether it compiles or not.
+
+`src/refused-route-pause.ts` wraps the Worker's `fetch`: after the platform
+refuses an entity or integration call with a rate-limit 429, or a function
+answers with any 429 that has a `Retry-After`, the same run gets that refusal
+locally for up to 5 seconds instead of sending the call again. It sits below the SDK, so it covers whatever SDK version a function pins.
 
 **Do not reformat an asset.** Their text goes into the user's bundle, so
 whitespace is part of the emitted worker bytes — running Biome over

@@ -1,4 +1,5 @@
 import { workerEnvironment } from "./private-data-sources/runtime-environment";
+import { pauseRefusedRoutes } from "./refused-route-pause";
 import { STATIC_EGRESS_ARTIFACT_MARKER } from "./static-egress-marker";
 
 export { STATIC_EGRESS_ARTIFACT_MARKER };
@@ -169,9 +170,11 @@ export function createRequestScopedStaticEgressFetch(
 export function installStaticEgressFetch(): void {
   if (staticEgressFetchInstalled) return;
 
-  globalThis.fetch = createRequestScopedStaticEgressFetch(
-    globalThis.fetch.bind(globalThis),
-    workerEnvironment,
+  globalThis.fetch = pauseRefusedRoutes(
+    createRequestScopedStaticEgressFetch(
+      globalThis.fetch.bind(globalThis),
+      workerEnvironment,
+    ),
   );
   staticEgressFetchInstalled = true;
 }
