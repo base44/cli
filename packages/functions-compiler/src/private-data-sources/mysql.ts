@@ -1,8 +1,5 @@
-import { buildHyperdrivePrivateDataSource } from "./hyperdrive";
-import { privateDataSourceReference } from "./manifest";
+import { hyperdriveSource } from "./hyperdrive";
 
 export function mysql(name: unknown) {
-  return buildHyperdrivePrivateDataSource(
-    privateDataSourceReference(name, "mysql"),
-  );
+  return hyperdriveSource(name, "mysql");
 }

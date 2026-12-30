@@ -199,7 +199,7 @@ export default {
   async fetch(request, env, ctx) {
     const _b44Env = (request.headers.get('base44-functions-version') ?? '') === 'prod' ? 'prod' : 'preview';
     const functionName = request.headers.get("Base44-Function-Name");
-    return _b44Run({ env: _b44Env, fn: functionName ?? '', secrets: env, workerEnv: env, waitUntil: (p) => ctx.waitUntil(p), ..._b44CaptureStore(request), ..._b44ErrorStore(request) }, async () => {
+    return _b44Run({ env: _b44Env, fn: functionName ?? '', secrets: env, workerEnv: env, props: ctx.props, waitUntil: (p) => ctx.waitUntil(p), ..._b44CaptureStore(request), ..._b44ErrorStore(request) }, async () => {
       // Each early return below logs through the patch first: per-function log
       // queries on per-app scripts keep only stamped lines, so a bare return
       // would leave the failing invocation with no trace in its own logs.
@@ -427,7 +427,7 @@ let _b44Init = null;
 export default {
   async fetch(request, env, ctx) {
     const _b44Env = (request.headers.get('base44-functions-version') ?? '') === 'prod' ? 'prod' : 'preview';
-    return _b44Run({ env: _b44Env, secrets: env, workerEnv: env, waitUntil: (p) => ctx.waitUntil(p), ..._b44ErrorStore(request) }, async () => {
+    return _b44Run({ env: _b44Env, secrets: env, workerEnv: env, props: ctx.props, waitUntil: (p) => ctx.waitUntil(p), ..._b44ErrorStore(request) }, async () => {
       if (!_b44Init) _b44Init = import("./main.ts").catch(e => { _b44Init = null; throw e; });
       const _b44Mod = await _b44Init;
       // Deno.serve capture wins (legacy contract, zero behavior change);
@@ -682,7 +682,7 @@ export default {
   async fetch(request, env, ctx) {
     const _b44Env = (request.headers.get('base44-functions-version') ?? '') === 'prod' ? 'prod' : 'preview';
     const functionName = request.headers.get("Base44-Function-Name");
-    return _b44Run({ env: _b44Env, fn: functionName ?? '', secrets: env, workerEnv: env, waitUntil: (p) => ctx.waitUntil(p), ..._b44CaptureStore(request), ..._b44ErrorStore(request), reqId: crypto.randomUUID(), respondedAt: null, inflight: new Map(), inflightTotal: 0, hadRejection: false, hadNonOk: false, logBudget: 5 }, async () => {
+    return _b44Run({ env: _b44Env, fn: functionName ?? '', secrets: env, workerEnv: env, props: ctx.props, waitUntil: (p) => ctx.waitUntil(p), ..._b44CaptureStore(request), ..._b44ErrorStore(request), reqId: crypto.randomUUID(), respondedAt: null, inflight: new Map(), inflightTotal: 0, hadRejection: false, hadNonOk: false, logBudget: 5 }, async () => {
       // Each early return below logs through the patch first: per-function log
       // queries on per-app scripts keep only stamped lines, so a bare return
       // would leave the failing invocation with no trace in its own logs.
@@ -941,7 +941,7 @@ let _b44Init = null;
 export default {
   async fetch(request, env, ctx) {
     const _b44Env = (request.headers.get('base44-functions-version') ?? '') === 'prod' ? 'prod' : 'preview';
-    return _b44Run({ env: _b44Env, secrets: env, workerEnv: env, waitUntil: (p) => ctx.waitUntil(p), ..._b44ErrorStore(request), reqId: crypto.randomUUID(), respondedAt: null, inflight: new Map(), inflightTotal: 0, hadRejection: false, hadNonOk: false, logBudget: 5 }, async () => {
+    return _b44Run({ env: _b44Env, secrets: env, workerEnv: env, props: ctx.props, waitUntil: (p) => ctx.waitUntil(p), ..._b44ErrorStore(request), reqId: crypto.randomUUID(), respondedAt: null, inflight: new Map(), inflightTotal: 0, hadRejection: false, hadNonOk: false, logBudget: 5 }, async () => {
       if (!_b44Init) _b44Init = import("./main.ts").catch(e => { _b44Init = null; throw e; });
       const _b44Mod = await _b44Init;
       // Deno.serve capture wins (legacy contract, zero behavior change);

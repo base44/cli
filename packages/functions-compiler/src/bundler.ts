@@ -44,6 +44,7 @@ export type BundleResponse =
       handler_name?: string;
       do_class_name?: string;
       activation?: ActivationMode;
+      pds_gateway?: true;
     }
   | {
       ok: false;
@@ -67,6 +68,7 @@ export type BundleAppResponse =
       main_module: string;
       functions: AppFunctionStatus[];
       activation?: ActivationMode;
+      pds_gateway?: true;
     }
   | {
       ok: false;
@@ -145,10 +147,15 @@ export async function bundle(req: BundleRequest): Promise<BundleResponse> {
   return { ok: false, stage: outcome.stage, errors: outcome.errors };
 }
 
+// pds_gateway: modules this compiler builds reach Hyperdrive sources through the workspace's PDS gateway
+// when the dispatcher passes the capability, so the backend may deploy them without those bindings.
 function activationField(runtimeSecrets: boolean): {
   activation?: ActivationMode;
+  pds_gateway: true;
 } {
-  return runtimeSecrets ? { activation: ACTIVATION_MODE } : {};
+  return runtimeSecrets
+    ? { activation: ACTIVATION_MODE, pds_gateway: true }
+    : { pds_gateway: true };
 }
 
 export async function bundleApp(

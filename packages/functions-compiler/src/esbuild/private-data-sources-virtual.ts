@@ -43,6 +43,7 @@ function publicModulePath(specifier: string): string | null {
 // PRIVATE_DATA_SOURCES_NAMESPACE with manifest.ts so both dedupe to one module
 // instance in the final bundle.
 const INTERNAL_STORE_SPECIFIER = `${PREFIX}/runtime-manifest-store`;
+const SOCKETS_SHIM = "sockets.ts";
 
 function isRuntimeShimImporter(namespace: string, importer: string): boolean {
   return (
@@ -116,6 +117,15 @@ export function privateDataSourcesVirtualPlugin(): Plugin {
             namespace: PRIVATE_DATA_SOURCES_NAMESPACE,
           };
         },
+      );
+
+      // Every other importer of cloudflare:sockets (user code and its npm drivers) gets the shim, so a
+      // driver dialing a private data source's virtual host reaches the source.
+      build.onResolve({ filter: /^cloudflare:sockets$/ }, (args) =>
+        args.namespace === PRIVATE_DATA_SOURCES_NAMESPACE &&
+        args.importer === SOCKETS_SHIM
+          ? { path: args.path, external: true }
+          : { path: SOCKETS_SHIM, namespace: PRIVATE_DATA_SOURCES_NAMESPACE },
       );
 
       build.onResolve(

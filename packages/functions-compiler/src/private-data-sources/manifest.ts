@@ -99,6 +99,17 @@ function privateDataSourceMatchesExpectedType(
   return entry.type === expectedType || (expectedType === "hyperdrive" && entry.bindingKind === "hyperdrive");
 }
 
+/** Like lookupPrivateDataSource, but a name the manifest doesn't list is undefined rather than an error. */
+export function findPrivateDataSource(
+  requestedName: unknown,
+  expectedType?: string,
+): PrivateDataSourceManifestEntry | undefined {
+  const listed = parsePrivateDataSourceManifest().some(
+    (entry) => privateDataSourceMatchRank(entry, requestedName) !== null,
+  );
+  return listed ? lookupPrivateDataSource(requestedName, expectedType) : undefined;
+}
+
 export function lookupPrivateDataSource(
   requestedName: unknown,
   expectedType?: string,

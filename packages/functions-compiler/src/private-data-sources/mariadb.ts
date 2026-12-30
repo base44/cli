@@ -1,8 +1,5 @@
-import { buildHyperdrivePrivateDataSource } from "./hyperdrive";
-import { privateDataSourceReference } from "./manifest";
+import { hyperdriveSource } from "./hyperdrive";
 
 export function mariadb(name: unknown) {
-  return buildHyperdrivePrivateDataSource(
-    privateDataSourceReference(name, "mariadb"),
-  );
+  return hyperdriveSource(name, "mariadb");
 }

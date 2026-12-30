@@ -1,18 +1,31 @@
 import { describe, expect, it, vi } from "vitest";
 
+const cloudflareConnect = vi.hoisted(() =>
+  vi.fn((address: unknown) => ({ real: address })),
+);
+vi.mock("cloudflare:sockets", () => ({ connect: cloudflareConnect }));
+
 import { http } from "../src/private-data-sources/http";
+import { mysql } from "../src/private-data-sources/mysql";
+import { buildNodeNetSocket } from "../src/private-data-sources/node-net-adapter";
 import { postgres } from "../src/private-data-sources/postgres";
+import { connect as socketsConnect } from "../src/private-data-sources/sockets";
 import { sqlserver } from "../src/private-data-sources/sqlserver";
 import { runWithWorkerEnvironment } from "../src/runtime-context";
 
 type WorkerEnv = Record<string, unknown>;
 
-function withEnvironment<T>(env: WorkerEnv, callback: () => T): T {
+function withEnvironment<T>(
+  env: WorkerEnv,
+  callback: () => T,
+  props?: Record<string, unknown>,
+): T {
   return runWithWorkerEnvironment(
     {
       env: "preview",
       secrets: env,
       workerEnv: env,
+      props,
       waitUntil() {},
     },
     callback,
@@ -61,14 +74,8 @@ describe("request-scoped private data source bindings", () => {
     await withEnvironment(envA, () => source.fetch("/health"));
     await withEnvironment(envB, () => source.fetch("/health"));
 
-    expect(fetchA).toHaveBeenCalledWith(
-      "https://a.internal/health",
-      undefined,
-    );
-    expect(fetchB).toHaveBeenCalledWith(
-      "https://b.internal/health",
-      undefined,
-    );
+    expect(fetchA).toHaveBeenCalledWith("https://a.internal/health", undefined);
+    expect(fetchB).toHaveBeenCalledWith("https://b.internal/health", undefined);
   });
 
   it("resolves a deferred HTTP raw binding from the current manifest", () => {
@@ -131,11 +138,94 @@ describe("request-scoped private data source bindings", () => {
     };
     const source = postgres("Primary");
 
+    expect(withEnvironment(envA, () => source.connectionString)).toBe(
+      "postgres://a",
+    );
+    expect(withEnvironment(envB, () => source.connectionString)).toBe(
+      "postgres://b",
+    );
+  });
+});
+
+describe("Hyperdrive sources served by the workspace's PDS gateway", () => {
+  const gateway = () => ({
+    connect: vi.fn((address: string) => `socket:${address}`),
+  });
+
+  it("needs no manifest or binding: the connection string names a virtual host the socket shim sends to the gateway", () => {
+    const PDS = gateway();
+    const props = { PDS };
+    const source = postgres("Customer DB");
+
+    const connectionString = withEnvironment(
+      {},
+      () => source.connectionString,
+      props,
+    );
+    expect(connectionString).toBe(
+      "postgresql://base44:base44@base44-private-customer_db:5432/default",
+    );
     expect(
-      withEnvironment(envA, () => source.connectionString),
-    ).toBe("postgres://a");
+      withEnvironment(
+        {},
+        () => socketsConnect("base44-private-customer_db:5432"),
+        props,
+      ),
+    ).toBe("socket:customer_db.postgres:5432");
+    expect(PDS.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a binding the app was deployed with, so moving a workspace to the gateway breaks no live app", () => {
+    const PDS = gateway();
+    const env = {
+      BASE44_PRIVATE_DATA_SOURCES: JSON.stringify([
+        {
+          name: "Primary",
+          type: "mysql",
+          bindingName: "MY_A",
+          bindingKind: "hyperdrive",
+        },
+      ]),
+      MY_A: { connectionString: "mysql://hyperdrive" },
+    };
     expect(
-      withEnvironment(envB, () => source.connectionString),
-    ).toBe("postgres://b");
+      withEnvironment(env, () => mysql("Primary").connectionString, { PDS }),
+    ).toBe("mysql://hyperdrive");
+    expect(PDS.connect).not.toHaveBeenCalled();
+  });
+
+  it("leaves every other address on the real cloudflare:sockets, and without a gateway reports the source as unbound", () => {
+    expect(
+      withEnvironment(
+        {},
+        () => socketsConnect("db.example.com:5432", { secureTransport: "on" }),
+        { PDS: gateway() },
+      ),
+    ).toEqual({
+      real: "db.example.com:5432",
+    });
+    expect(cloudflareConnect).toHaveBeenCalledWith("db.example.com:5432", {
+      secureTransport: "on",
+    });
+    expect(() =>
+      withEnvironment({}, () => postgres("Nope").connectionString),
+    ).toThrow(/not bound/);
+  });
+});
+
+describe("node:net sockets over Cloudflare sockets", () => {
+  it("closes when the server ends the connection, so a driver fails fast instead of waiting for its timeout", async () => {
+    const server = {
+      opened: Promise.resolve({}),
+      closed: new Promise(() => {}),
+      readable: new ReadableStream({
+        start: (controller) => controller.close(),
+      }),
+      writable: new WritableStream(),
+      close() {},
+    };
+    const socket = buildNodeNetSocket(server, "test source");
+    socket.on("data", () => {});
+    await new Promise((resolve) => socket.once("close", resolve));
   });
 });
