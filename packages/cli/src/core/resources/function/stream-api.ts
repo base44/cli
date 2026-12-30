@@ -33,7 +33,9 @@ const StreamEndEventSchema = z.object({
 export type StreamEndEvent = z.infer<typeof StreamEndEventSchema>;
 
 export type StreamEvent =
-  | { kind: "log"; log: StreamLogEvent }
+  | { kind: "log"; log: StreamLogEvent; id?: string }
+  | { kind: "ready" }
+  | { kind: "rotate" }
   | { kind: "end"; end: StreamEndEvent }
   | { kind: "ping" };
 
@@ -78,6 +80,11 @@ export function parseStreamEvent(
 ): StreamEvent | null {
   try {
     const payload = JSON.parse(data);
+    if (eventName === "ready" || eventName === "rotate") {
+      return z.object({}).safeParse(payload).success
+        ? { kind: eventName }
+        : null;
+    }
     if (eventName === "end") {
       const result = StreamEndEventSchema.safeParse(payload);
       return result.success ? { kind: "end", end: result.data } : null;
@@ -140,9 +147,14 @@ export async function* readStreamEvents(
   body: ReadableStream<Uint8Array>,
 ): AsyncGenerator<StreamEvent> {
   let eventName = "";
+  let id: string | undefined;
   for await (const line of readLines(body)) {
     if (line.startsWith(":")) {
       yield { kind: "ping" };
+      continue;
+    }
+    if (line.startsWith("id:")) {
+      id = line.slice(3).trim();
       continue;
     }
     if (line.startsWith("event:")) {
@@ -152,17 +164,28 @@ export async function* readStreamEvents(
     if (line.startsWith("data:")) {
       const event = parseStreamEvent(eventName, line.slice(5));
       eventName = "";
+      if (event?.kind === "log" && id) event.id = id;
+      id = undefined;
       if (event) yield event;
       continue;
     }
-    if (line.trim() === "") eventName = "";
+    if (line.trim() === "") {
+      eventName = "";
+      id = undefined;
+    }
   }
 }
 
 const STREAM_CONNECT_TIMEOUT_MS = 10_000;
 
+export interface LogStream {
+  kind: "stream";
+  events: AsyncGenerator<StreamEvent>;
+  abort: () => void;
+}
+
 export type LogStreamAttempt =
-  | { kind: "stream"; events: AsyncGenerator<StreamEvent> }
+  | LogStream
   | { kind: "refused" }
   | { kind: "transient" };
 
@@ -170,32 +193,44 @@ export const isWorthReconnecting = (status: number) => status >= 500;
 
 export async function openLogStream(
   filters: LogStreamFilters,
+  signal?: AbortSignal,
 ): Promise<LogStreamAttempt> {
   // Outside the try on purpose: a missing or unrefreshable token is a real
   // error to surface, not a transient failure to retry for 15 seconds.
   const url = buildStreamUrl(filters);
   const headers = {
     Accept: "text/event-stream",
+    "X-Base44-Log-Handoff": "1",
     ...(await buildStreamAuthHeaders()),
   };
-  const connectPhase = new AbortController();
+  const controller = new AbortController();
   const connectTimer = setTimeout(
-    () => connectPhase.abort(),
+    () => controller.abort(),
     STREAM_CONNECT_TIMEOUT_MS,
   );
   let response: Response;
   try {
-    response = await fetch(url, { headers, signal: connectPhase.signal });
+    response = await fetch(url, {
+      headers,
+      signal: signal
+        ? AbortSignal.any([signal, controller.signal])
+        : controller.signal,
+    });
   } catch {
     return { kind: "transient" };
   } finally {
     clearTimeout(connectTimer);
   }
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     return isWorthReconnecting(response.status)
       ? { kind: "transient" }
       : { kind: "refused" };
   }
   if (!response.body) return { kind: "transient" };
-  return { kind: "stream", events: readStreamEvents(response.body) };
+  return {
+    kind: "stream",
+    events: readStreamEvents(response.body),
+    abort: () => controller.abort(),
+  };
 }
