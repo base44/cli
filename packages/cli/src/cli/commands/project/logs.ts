@@ -208,7 +208,9 @@ async function streamUntilExhausted(
   let dropsSinceLastEvent = 0;
   while (true) {
     const ending = await printStreamUntilEnd(
-      followHandoffs(stream, filters),
+      followHandoffs(stream, filters, () =>
+        logger.warn("Live log stream interrupted. Some lines may be missing."),
+      ),
       options.level,
       jsonMode,
       lastTime,

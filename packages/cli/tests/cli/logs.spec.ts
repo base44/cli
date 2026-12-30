@@ -521,6 +521,44 @@ describe("logs command", () => {
     }
   });
 
+  it("warns when the primary drops before a shared ID and keeps the ready replacement", async () => {
+    await t.givenLoggedInWithProject(fixture("basic"));
+    const row = (id: string) =>
+      `id: ${id}\ndata: ${JSON.stringify({ time: "t", level: "info", function: "fn", message: id })}\n\n`;
+    let requests = 0;
+    let interrupt: (() => void) | undefined;
+    t.api.mockRoute(
+      "GET",
+      "/api/apps/:id/functions-mgmt/logs/stream",
+      (_req, res) => {
+        requests++;
+        res.type("text/event-stream");
+        res.write("event: ready\ndata: {}\n\n");
+        if (requests === 1) {
+          res.write("event: rotate\ndata: {}\n\n");
+          interrupt = () => res.destroy();
+        } else {
+          res.write(row("successor-only"));
+          setTimeout(() => interrupt?.(), 200);
+        }
+      },
+    );
+    const handle = await t.runLive(
+      "logs",
+      "--function",
+      "fn",
+      "--follow",
+      "--json",
+    );
+    try {
+      await handle.waitForOutput("successor-only");
+      expect(handle.stderr.join("")).toContain("may be missing");
+      expect(requests).toBe(2);
+    } finally {
+      await handle.stop();
+    }
+  });
+
   it("keeps printing from the primary after a refused replacement and warns if coverage breaks", async () => {
     await t.givenLoggedInWithProject(fixture("basic"));
     const row = (message: string) =>

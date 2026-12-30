@@ -66,6 +66,7 @@ interface Overlap {
 export async function* followHandoffs(
   stream: LogStream,
   filters: LogStreamFilters,
+  onPossibleGap: () => void,
 ): AsyncGenerator<StreamEvent> {
   let previous = new Set<string>();
   while (true) {
@@ -115,6 +116,12 @@ export async function* followHandoffs(
     if (!next) {
       if (end) yield end;
       return;
+    }
+    if (
+      end?.end.reason !== "stream_lifetime" &&
+      !(overlap.firstId && overlap.seen.has(overlap.firstId))
+    ) {
+      onPossibleGap();
     }
     previous = overlap.seen;
     stream = next;
