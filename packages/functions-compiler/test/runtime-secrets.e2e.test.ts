@@ -1097,9 +1097,16 @@ globalThis.Response = class extends Response {
     });
   });
 
-  it("keeps a 101 WebSocket upgrade intact through the strip on the installing request", async () => {
+  it.each(["native", "Deno"])("keeps a %s 101 WebSocket upgrade intact through the strip on the installing request", async (mode) => {
     // A forged header forces the rebuild branch, which must carry `webSocket`.
-    const upgrader = `
+    const upgrader = mode === "Deno" ? `
+Deno.serve((req) => {
+  const { socket, response } = Deno.upgradeWebSocket(req, { idleTimeout: 0 });
+  socket.onmessage = (e) => socket.send("echo:" + e.data);
+  response.headers.set("X-Base44-Activation-Error", "internal");
+  return response;
+});
+` : `
 Deno.serve((req) => {
   const pair = new WebSocketPair();
   const [client, server] = Object.values(pair);
