@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Readable, Writable } from "node:stream";
 import { dir, file } from "tmp-promise";
 import { getExecWrapperPath } from "@/core/assets.js";
 import { ApiError } from "@/core/errors.js";
@@ -9,6 +10,7 @@ import {
   EXEC_ENV_VARS,
   PRIVILEGED_ENV_VAR,
 } from "@/core/exec/env-target.js";
+import { createSecretMask } from "@/core/exec/mask-output.js";
 import { getAppUserToken, getSiteUrl } from "@/core/project/api.js";
 import { verifyDenoInstalled } from "@/core/utils/index.js";
 
@@ -71,6 +73,47 @@ async function resolveAppBaseUrl(appId: string) {
   }
 }
 
+function forwardMasked(
+  source: Readable,
+  destination: Writable,
+  secrets: string[],
+  onError: (error: Error) => void,
+): Promise<void> {
+  const masked = source.pipe(createSecretMask(secrets));
+  masked.pipe(destination);
+  // A closed reader (`| head`) or a full disk must not block the script on a
+  // full pipe: drop the rest of its output instead.
+  let stopped = false;
+  const stop = (error: NodeJS.ErrnoException) => {
+    if (stopped) {
+      return;
+    }
+    stopped = true;
+    masked.unpipe(destination);
+    masked.resume();
+    // Windows can report a closed reader as EOF.
+    if (error.code !== "EPIPE" && error.code !== "EOF") {
+      onError(error);
+    }
+  };
+  destination.on("error", stop);
+  return new Promise((resolve) => {
+    masked.once("end", () => {
+      const done = () => {
+        destination.off("error", stop);
+        resolve();
+      };
+      // Queued pipe writes can still fail after the last chunk, so the
+      // listener stays until they are done.
+      if (stopped) {
+        done();
+      } else {
+        destination.write("", () => setImmediate(done));
+      }
+    });
+  });
+}
+
 interface RunScriptResult {
   exitCode: number;
 }
@@ -113,6 +156,7 @@ export async function runScript(
   const configPath = join(configDir.path, "deno.json");
   writeFileSync(configPath, JSON.stringify(DENO_CONFIG), "utf-8");
 
+  let outputError: Error | undefined;
   try {
     const exitCode = await new Promise<number>((resolvePromise) => {
       const child = spawn(
@@ -139,15 +183,39 @@ export async function runScript(
             ...(privileged ? { BASE44_PRIVILEGED: "true" } : {}),
             ...(dataEnv ? { BASE44_DATA_ENV: dataEnv } : {}),
           },
-          stdio: "inherit",
+          stdio: ["inherit", "pipe", "pipe"],
         },
       );
 
+      // A printed SDK error, socket URL or debug log carries these tokens, so
+      // everything the script writes is masked. The script also inherits the
+      // CLI's own credentials when they come from the environment.
+      const secrets = [
+        appUserToken,
+        serviceToken,
+        process.env.BASE44_ACCESS_TOKEN,
+        process.env.BASE44_REFRESH_TOKEN,
+        process.env.BASE44_API_KEY,
+      ]
+        .map((secret) => secret?.trim())
+        .filter((secret): secret is string => Boolean(secret));
+      const onOutputError = (error: Error) => {
+        outputError ??= error;
+      };
+      // The CLI's own output must not land inside the script's.
+      const flushed = Promise.all([
+        forwardMasked(child.stdout, process.stdout, secrets, onOutputError),
+        forwardMasked(child.stderr, process.stderr, secrets, onOutputError),
+      ]);
+
       child.on("close", (code) => {
-        resolvePromise(code ?? 1);
+        void flushed.then(() => resolvePromise(code ?? 1));
       });
     });
 
+    if (outputError) {
+      throw outputError;
+    }
     return { exitCode };
   } finally {
     for (const cleanup of cleanupFns) {
