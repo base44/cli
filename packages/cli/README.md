@@ -133,9 +133,9 @@ base44 <command> --help
 base44 --version
 ```
 
-## Beta
+## Feedback
 
-The CLI and Base44 backend service are currently in beta. We're actively improving them based on user feedback. Share your thoughts and feature requests on our [GitHub Discussions](https://github.com/orgs/base44/discussions).
+Share your thoughts and feature requests on our [GitHub Discussions](https://github.com/orgs/base44/discussions).
 
 Found a bug? [Open an issue](https://github.com/base44/cli/issues).
 
